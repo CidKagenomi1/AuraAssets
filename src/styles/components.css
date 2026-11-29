@@ -619,6 +619,62 @@ p, .desc, .description, [class*="-desc"], [class*="-description"], .biz-pros, .l
   border-color: var(--accent-primary);
   color: var(--accent-primary);
 }
+.btn-market-watchlist.active-watchlist {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #f59e0b;
+}
+.btn-market-watchlist.active-watchlist svg {
+  fill: currentColor;
+}
+.btn-market-watchlist.active-watchlist .filter-count-badge {
+  background: #f59e0b;
+  color: #000;
+}
+.btn-market-owned.active-owned {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
+}
+.milestone-ready-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: var(--radius-full);
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: #fbbf24;
+  font-size: 0.7rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.ready-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f59e0b;
+  box-shadow: 0 0 6px rgba(245, 158, 11, 0.8);
+}
+.sparkline-tooltip {
+  position: absolute;
+  top: 4px;
+  left: 1rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(24, 24, 27, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 0.7rem;
+  color: var(--text-main);
+  pointer-events: none;
+  z-index: 5;
+}
+.sparkline-tooltip-label {
+  color: var(--text-muted);
+}
 .filter-count-badge {
   background: var(--accent-primary);
   color: #000;
@@ -808,7 +864,8 @@ p, .desc, .description, [class*="-desc"], [class*="-description"], .biz-pros, .l
 
 @media (max-width: 480px) {
   .market-toolbar-main {
-    flex-direction: column;
+    flex-direction: row;
+    flex-wrap: wrap;
     align-items: stretch;
     gap: 0.5rem;
   }
@@ -824,8 +881,11 @@ p, .desc, .description, [class*="-desc"], [class*="-description"], .biz-pros, .l
     width: 100%;
   }
   .btn-market-filter {
-    width: 100%;
+    flex: 1 1 calc(33.33% - 0.35rem);
+    min-width: 96px;
     justify-content: center;
+    padding: 0.45rem 0.5rem;
+    font-size: 0.74rem;
   }
   .chart-timeframe-selectors {
     width: 100%;

@@ -82,19 +82,25 @@ export class ViewManager {
     // Initialize mobile bottom nav
     this.updateMobileBottomNav(this.currentView);
 
-    // Listen for market state updates
-    gameState.on('stocksUpdate', () => marketCoordinator.updateMarketView());
-    gameState.on('cryptoUpdate', () => marketCoordinator.updateMarketView());
-    gameState.on('commodityUpdate', () => marketCoordinator.updateMarketView());
-    gameState.on('mutualFundsUpdate', () => marketCoordinator.updateMarketView());
+    // Listen for market state updates only when Market view is active and visible
+    const refreshMarketIfActive = () => {
+      if (this.currentView === 'market' && (typeof document === 'undefined' || !document.hidden)) {
+        marketCoordinator.updateMarketView();
+      }
+    };
+    gameState.on('stocksUpdate', refreshMarketIfActive);
+    gameState.on('cryptoUpdate', refreshMarketIfActive);
+    gameState.on('commodityUpdate', refreshMarketIfActive);
+    gameState.on('mutualFundsUpdate', refreshMarketIfActive);
     gameState.on('newsUpdate', () => {
-      if (this.currentView === 'news') {
+      if (this.currentView === 'news' && (typeof document === 'undefined' || !document.hidden)) {
         marketNewsSubView.render();
       }
     });
 
     // Real-time countdown refresh for active breaking news
     setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       if (this.currentView === 'news' || (this.currentView === 'market' && this.currentMarketTab === 'news')) {
         marketNewsSubView.updateCountdowns();
       }
@@ -226,12 +232,8 @@ export class ViewManager {
         this.updateNavState(this.currentView);
         return;
       case 'market':
-        marketCoordinator.updateMarketView();
         break;
       case 'passive':
-        import('./PassiveIncomeView.js').then(module => {
-          module.renderPassiveIncomePage();
-        });
         break;
       case 'news':
         this.switchView('market');

@@ -50,12 +50,52 @@ class OrderPanel {
     return `${gap >= 0 ? '+' : ''}${gap.toFixed(2)}%`;
   }
 
+  _getSmartDefaultAmount(asset, assetType, side = 'buy') {
+    if (!asset) return assetType === 'stock' ? 1 : 100;
+    const symbol = asset.symbol;
+    if (side === 'buy') {
+      const balance = gameState.getBalance();
+      if (assetType === 'stock') {
+        const maxLots = Math.floor(balance / (asset.price || 1));
+        if (maxLots >= 1) {
+          return Math.max(1, Math.min(maxLots, Math.floor(maxLots * 0.1)));
+        }
+        return 1;
+      }
+      if (balance >= 100) {
+        return Math.max(10, Math.min(Math.floor(balance), Math.round((balance * 0.1) / 10) * 10));
+      }
+      if (balance > 0) return Math.floor(balance);
+      return 100;
+    }
+
+    const portfolio = assetType === 'stock' ? gameState.get('stocks') || {} : gameState.get('crypto') || {};
+    const holding = portfolio[symbol];
+    if (assetType === 'stock') {
+      const avail = Math.max(0, (holding?.shares || 0) - (holding?.reservedShares || 0));
+      return avail > 1 ? Math.floor(avail * 0.5) : avail;
+    }
+    const avail = Math.max(0, (holding?.amount || 0) - (holding?.reservedAmount || 0));
+    return Math.floor(avail * (asset.price || 0) * 0.5);
+  }
+
   render(asset, assetType) {
     const symbol = asset.symbol;
     const portfolio = assetType === 'stock' ? gameState.get('stocks') || {} : gameState.get('crypto') || {};
     const holding = portfolio[symbol];
     const balance = gameState.getBalance();
     const unitLabel = assetType === 'stock' ? 'LOT' : 'USD';
+    const defaultAmt = this._getSmartDefaultAmount(asset, assetType, 'buy');
+    const formattedDefaultAmt = new Intl.NumberFormat('en-US').format(defaultAmt);
+    const initialEstText = assetType === 'stock'
+      ? this.formatPrice(asset.price * defaultAmt)
+      : `≈ ${cryptoMarket.formatAmount(defaultAmt / (asset.price || 1))} ${symbol}`;
+    const initialOrderUSD = assetType === 'stock' ? asset.price * defaultAmt : defaultAmt;
+    const initialAfterBalance = balance - initialOrderUSD;
+    const initialAfterText = initialAfterBalance < 0
+      ? 'Saldo tidak cukup'
+      : `$ ${financeManager.formatCurrency(initialAfterBalance)}`;
+    const initialAfterColor = initialAfterBalance < 0 ? '#ef4444' : '#e4e4e7';
 
     return `
       <!-- ══ ACTIVE POSITION CARD ══════════════════════════════════ -->
@@ -172,8 +212,8 @@ class OrderPanel {
             </div>
             <div class="order-input-wrapper">
               <input type="text" inputmode="numeric" id="market-amount"
-                value="${assetType === 'stock' ? '100' : '1,000,000'}"
-                placeholder="${assetType === 'stock' ? '100' : '1,000,000'}">
+                value="${formattedDefaultAmt}"
+                placeholder="${formattedDefaultAmt}">
               <span class="order-input-badge">${unitLabel}</span>
             </div>
           </div>
@@ -227,8 +267,8 @@ class OrderPanel {
             </div>
             <div class="order-input-wrapper">
               <input type="text" inputmode="numeric" id="limit-amount"
-                value="${assetType === 'stock' ? '100' : '1,000,000'}"
-                placeholder="${assetType === 'stock' ? '100' : '1,000,000'}">
+                value="${formattedDefaultAmt}"
+                placeholder="${formattedDefaultAmt}">
               <span class="order-input-badge">${unitLabel}</span>
             </div>
           </div>
@@ -276,12 +316,16 @@ class OrderPanel {
           <div class="summary-item-row highlight">
             <span class="summary-item-label" style="font-weight: 700; color: #fff;">Est. Total Transaksi</span>
             <span class="summary-item-val" id="order-est-total" style="color: var(--accent-primary); font-size: 0.95rem;">
-              ${this.formatPrice(asset.price * (assetType === 'stock' ? 100 : 1))}
+              ${initialEstText}
             </span>
           </div>
           <div class="summary-item-row">
             <span class="summary-item-label">Saldo Tersedia</span>
-            <span class="summary-item-val" style="color: #e4e4e7;">$ ${financeManager.formatCurrency(balance)}</span>
+            <span class="summary-item-val" id="order-avail-balance" style="color: #e4e4e7;">$ ${financeManager.formatCurrency(balance)}</span>
+          </div>
+          <div class="summary-item-row">
+            <span class="summary-item-label">Saldo Setelah Transaksi</span>
+            <span class="summary-item-val" id="order-after-balance" style="color: ${initialAfterColor};">${initialAfterText}</span>
           </div>
           <div class="summary-item-row">
             <span class="summary-item-label">Biaya / Komisi</span>
@@ -337,27 +381,43 @@ class OrderPanel {
   updateOrderTotal(asset, assetType) {
     if (!asset) return;
 
+    const isBuy = document.querySelector('.order-tab-btn.active')?.dataset.side !== 'sell';
     const isLimit = document.querySelector('.order-type-btn.active')?.dataset.type === 'limit';
     const marketInput = document.getElementById('market-amount');
     const limitInput = document.getElementById('limit-amount');
+    const limitPriceInput = document.getElementById('limit-price');
     const marketAmount = marketInput?.getNumericValue ? marketInput.getNumericValue() : (parseInt(marketInput?.value?.replace(/,/g, ''), 10) || 0);
-    const limitPrice = parseFloat(document.getElementById('limit-price')?.value) || asset.price;
+    const limitPrice = limitPriceInput?.getNumericValue ? limitPriceInput.getNumericValue() : (parseFloat(limitPriceInput?.value?.replace(/,/g, '')) || asset.price);
     const limitAmount = limitInput?.getNumericValue ? limitInput.getNumericValue() : (parseInt(limitInput?.value?.replace(/,/g, ''), 10) || 0);
 
     const estTotalEl = document.getElementById('order-est-total');
-    if (!estTotalEl) return;
+    const availBalEl = document.getElementById('order-avail-balance');
+    const afterBalEl = document.getElementById('order-after-balance');
 
-    if (isLimit) {
+    const activeAmount = isLimit ? limitAmount : marketAmount;
+    const targetPrice = isLimit ? limitPrice : asset.price;
+    const orderValueUSD = assetType === 'stock' ? targetPrice * activeAmount : activeAmount;
+
+    if (estTotalEl) {
       if (assetType === 'stock') {
-        estTotalEl.textContent = this.formatPrice(limitPrice * limitAmount);
+        estTotalEl.textContent = this.formatPrice(orderValueUSD);
       } else {
-        estTotalEl.textContent = `≈ ${cryptoMarket.formatAmount(limitAmount / (limitPrice || 1))} ${asset.symbol}`;
+        estTotalEl.textContent = `≈ ${cryptoMarket.formatAmount(activeAmount / (targetPrice || 1))} ${asset.symbol}`;
       }
-    } else {
-      if (assetType === 'stock') {
-        estTotalEl.textContent = this.formatPrice(asset.price * marketAmount);
+    }
+
+    const balance = gameState.getBalance();
+    if (availBalEl) {
+      availBalEl.textContent = `$ ${financeManager.formatCurrency(balance)}`;
+    }
+    if (afterBalEl) {
+      const afterBalance = isBuy ? (balance - orderValueUSD) : (balance + orderValueUSD);
+      if (isBuy && afterBalance < 0) {
+        afterBalEl.textContent = 'Saldo tidak cukup';
+        afterBalEl.style.color = '#ef4444';
       } else {
-        estTotalEl.textContent = `≈ ${cryptoMarket.formatAmount(marketAmount / (asset.price || 1))} ${asset.symbol}`;
+        afterBalEl.textContent = `$ ${financeManager.formatCurrency(afterBalance)}`;
+        afterBalEl.style.color = isBuy ? '#e4e4e7' : '#10b981';
       }
     }
   }
@@ -408,6 +468,17 @@ class OrderPanel {
     }
   }
 
+  _maybeShowFirstBuyTip(symbol, orderValueUSD) {
+    try {
+      if (localStorage.getItem('auraAssets_firstBuyTipShown') === 'true') return;
+      localStorage.setItem('auraAssets_firstBuyTipShown', 'true');
+      const estProfit10 = Math.round((Number(orderValueUSD) || 0) * 0.1);
+      if (estProfit10 > 0) {
+        ui.info(`Tips Pemula: Jika harga ${symbol} naik 10%, estimasi keuntunganmu sekitar +$ ${financeManager.formatCurrency(estProfit10)}!`, 'Pembelian Pertama');
+      }
+    } catch (_) {}
+  }
+
   executeStockOrder(isBuy, isLimit, asset) {
     const symbol = asset.symbol || asset.id;
     const input = document.getElementById(isLimit ? 'limit-amount' : 'market-amount');
@@ -422,6 +493,7 @@ class OrderPanel {
         const r = stockMarket.marketBuy(symbol, amount);
         const remBal = gameState.getBalance();
         ui.success(`Beli: ${amount} lot ${symbol} @ $ ${financeManager.formatCurrency(r.price)}. Sisa saldo kas: $ ${financeManager.formatCurrency(remBal)}`);
+        this._maybeShowFirstBuyTip(symbol, amount * r.price);
       }
     } else {
       if (isLimit) {
@@ -451,6 +523,7 @@ class OrderPanel {
         const r = cryptoMarket.marketBuy(symbol, amountIDR);
         const remBal = gameState.getBalance();
         ui.success(`Beli: ${cryptoMarket.formatAmount(r.cryptoAmount)} ${symbol}. Sisa saldo kas: $ ${financeManager.formatCurrency(remBal)}`);
+        this._maybeShowFirstBuyTip(symbol, amountIDR);
       }
     } else {
       if (!holding || holding.amount <= 0) {
@@ -502,10 +575,12 @@ class OrderPanel {
         if (marketPctLabel) marketPctLabel.textContent = '0%';
         if (limitPctLabel) limitPctLabel.textContent = '0%';
 
+        const defaultSideAmt = this._getSmartDefaultAmount(asset, assetType, side);
+        const formattedDefaultSideAmt = new Intl.NumberFormat('en-US').format(defaultSideAmt);
         const marketAmountInput = document.getElementById('market-amount');
         const limitAmountInput = document.getElementById('limit-amount');
-        if (marketAmountInput) marketAmountInput.value = assetType === 'stock' ? '100' : '1000000';
-        if (limitAmountInput) limitAmountInput.value = assetType === 'stock' ? '100' : '1000000';
+        if (marketAmountInput) marketAmountInput.value = formattedDefaultSideAmt;
+        if (limitAmountInput) limitAmountInput.value = formattedDefaultSideAmt;
 
         this.updateOrderTotal(asset, assetType);
       });
@@ -528,7 +603,8 @@ class OrderPanel {
     // Percentage calculation helper
     const updateAmountFromPercent = (pct, isLimit) => {
       const isBuy = document.querySelector('.order-tab-btn.active')?.dataset.side === 'buy';
-      const limitPrice = parseFloat(document.getElementById('limit-price')?.value) || asset.price;
+      const limitPriceInputEl = document.getElementById('limit-price');
+      const limitPrice = limitPriceInputEl?.getNumericValue ? limitPriceInputEl.getNumericValue() : (parseFloat(limitPriceInputEl?.value?.replace(/,/g, '')) || asset.price);
       const targetPrice = isLimit ? limitPrice : asset.price;
       let finalVal = 0;
 
@@ -555,18 +631,19 @@ class OrderPanel {
         }
       }
 
+      const formattedVal = new Intl.NumberFormat('en-US').format(finalVal);
       if (isLimit) {
         const limitAmt = document.getElementById('limit-amount');
         const limitSld = document.getElementById('limit-pct-slider');
         const limitLbl = document.getElementById('limit-pct-label');
-        if (limitAmt) limitAmt.value = finalVal;
+        if (limitAmt) limitAmt.value = formattedVal;
         if (limitSld) limitSld.value = pct;
         if (limitLbl) limitLbl.textContent = `${pct}%`;
       } else {
         const mktAmt = document.getElementById('market-amount');
         const mktSld = document.getElementById('market-pct-slider');
         const mktLbl = document.getElementById('market-pct-label');
-        if (mktAmt) mktAmt.value = finalVal;
+        if (mktAmt) mktAmt.value = formattedVal;
         if (mktSld) mktSld.value = pct;
         if (mktLbl) mktLbl.textContent = `${pct}%`;
       }
@@ -678,26 +755,88 @@ class OrderPanel {
       });
     });
 
-    // Close position button
+    // Close position button with confirmation modal
     document.getElementById('btn-close-pos')?.addEventListener('click', () => {
-      try {
-        const portfolio = assetType === 'stock' ? gameState.get('stocks') || {} : gameState.get('crypto') || {};
-        const h = portfolio[symbol];
-        if (!h) return;
+      const portfolio = assetType === 'stock' ? gameState.get('stocks') || {} : gameState.get('crypto') || {};
+      const h = portfolio[symbol];
+      if (!h) return;
 
-        if (assetType === 'stock') {
-          const r = stockMarket.marketSell(symbol, h.shares);
-          ui.success(`Sold all ${h.shares} lot. P/L: ${r.profit >= 0 ? '+' : ''}$ ${financeManager.formatCurrency(r.profit)}`);
-        } else {
-          const r = cryptoMarket.marketSell(symbol, h.amount);
-          ui.success(`Sold all ${cryptoMarket.formatAmount(h.amount)} ${symbol}. P/L: ${r.profit >= 0 ? '+' : ''}$ ${financeManager.formatCurrency(r.profit)}`);
+      const qtyText = assetType === 'stock' ? `${h.shares} lot` : `${cryptoMarket.formatAmount(h.amount)} ${symbol}`;
+      const qtyNum = assetType === 'stock' ? h.shares : h.amount;
+      const currentPrice = asset.price || 0;
+      const estProceeds = qtyNum * currentPrice;
+      const pnl = this.calculatePnL(h, currentPrice);
+      const isProfit = pnl >= 0;
+      const afterBal = gameState.getBalance() + estProceeds;
+
+      const modalContent = `
+        <div style="display: flex; flex-direction: column; gap: 1rem;">
+          <p style="margin: 0; font-size: 0.85rem; color: var(--text-muted); line-height: 1.5;">
+            Anda akan menjual seluruh posisi aktif <strong style="color: #fff;">${symbol}</strong> pada harga pasar terkini.
+          </p>
+          <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: 0.85rem; display: flex; flex-direction: column; gap: 0.5rem; font-size: 0.8rem;">
+            <div style="display: flex; justify-content: space-between; gap: 0.5rem;">
+              <span style="color: var(--text-muted);">Jumlah Posisi</span>
+              <strong style="color: #fff;">${qtyText}</strong>
+            </div>
+            <div style="display: flex; justify-content: space-between; gap: 0.5rem;">
+              <span style="color: var(--text-muted);">Harga Pasar Terkini</span>
+              <strong style="color: #fff;">${this.formatPrice(currentPrice)}</strong>
+            </div>
+            <div style="display: flex; justify-content: space-between; gap: 0.5rem;">
+              <span style="color: var(--text-muted);">Estimasi Dana Masuk</span>
+              <strong style="color: var(--accent-primary);">${this.formatPrice(estProceeds)}</strong>
+            </div>
+            <div style="display: flex; justify-content: space-between; gap: 0.5rem;">
+              <span style="color: var(--text-muted);">Estimasi P/L</span>
+              <strong style="color: ${isProfit ? '#10b981' : '#ef4444'};">
+                ${isProfit ? '▲ +' : '▼ -'}$ ${financeManager.formatCurrency(Math.abs(pnl))}
+              </strong>
+            </div>
+            <div style="display: flex; justify-content: space-between; gap: 0.5rem; border-top: 1px solid rgba(255,255,255,0.08); padding-top: 0.45rem;">
+              <span style="color: var(--text-muted);">Estimasi Saldo Setelah Jual</span>
+              <strong style="color: #10b981;">$ ${financeManager.formatCurrency(afterBal)}</strong>
+            </div>
+          </div>
+          <div style="display: flex; gap: 0.65rem;">
+            <button type="button" id="btn-cancel-close-pos" class="btn btn-secondary" style="flex: 1; min-height: 42px;">Batal</button>
+            <button type="button" id="btn-confirm-close-pos" class="btn btn-danger" style="flex: 1.5; min-height: 42px; font-weight: 800;">Ya, Jual Semua</button>
+          </div>
+        </div>
+      `;
+
+      ui.showModal({
+        title: `Konfirmasi Jual Semua (${symbol})`,
+        content: modalContent,
+        onShow: () => {
+          document.getElementById('btn-cancel-close-pos')?.addEventListener('click', () => ui.closeModal());
+          document.getElementById('btn-confirm-close-pos')?.addEventListener('click', () => {
+            try {
+              const latestPortfolio = assetType === 'stock' ? gameState.get('stocks') || {} : gameState.get('crypto') || {};
+              const latestH = latestPortfolio[symbol];
+              if (!latestH) {
+                ui.closeModal();
+                return;
+              }
+
+              if (assetType === 'stock') {
+                const r = stockMarket.marketSell(symbol, latestH.shares);
+                ui.closeModal();
+                ui.success(`Berhasil menjual semua ${latestH.shares} lot ${symbol}. P/L: ${r.profit >= 0 ? '+' : ''}$ ${financeManager.formatCurrency(r.profit)}. Sisa saldo kas: $ ${financeManager.formatCurrency(gameState.getBalance())}`);
+              } else {
+                const r = cryptoMarket.marketSell(symbol, latestH.amount);
+                ui.closeModal();
+                ui.success(`Berhasil menjual semua ${cryptoMarket.formatAmount(latestH.amount)} ${symbol}. P/L: ${r.profit >= 0 ? '+' : ''}$ ${financeManager.formatCurrency(r.profit)}. Sisa saldo kas: $ ${financeManager.formatCurrency(gameState.getBalance())}`);
+              }
+              setTimeout(() => {
+                if (typeof onReRender === 'function') onReRender();
+              }, 300);
+            } catch (e) {
+              ui.error(e.message);
+            }
+          });
         }
-        setTimeout(() => {
-          if (typeof onReRender === 'function') onReRender();
-        }, 400);
-      } catch (e) {
-        ui.error(e.message);
-      }
+      });
     });
 
     // Download PnL Card button

@@ -330,7 +330,7 @@ body.trading-page-active .app-bottom-nav {
     }
 }
 
-/* Plotly Chart Switcher & Interactive Marker */
+/* Interactive Trading Chart Card & Container */
 .trading-chart-card {
     width: 100%;
     max-width: 100%;
@@ -344,27 +344,8 @@ body.trading-page-active .app-bottom-nav {
     min-width: 0 !important;
     position: relative;
     box-sizing: border-box;
-    touch-action: pan-y !important;
     user-select: none;
     -webkit-user-select: none;
-}
-
-#trading-chart-container .js-plotly-plot,
-#trading-chart-container .plot-container,
-#trading-chart-container .main-svg,
-#trading-chart-container .nsewdrag,
-#trading-chart-container .draglayer {
-    touch-action: pan-y !important;
-}
-
-/* Suppress Plotly zoombox and drag selection outlines completely */
-#trading-chart-container .select-outline,
-#trading-chart-container .zoombox,
-#trading-chart-container .zoombox-corners,
-#trading-chart-container .zoomlayer {
-    display: none !important;
-    pointer-events: none !important;
-    opacity: 0 !important;
 }
 
 /* Timeframe Buttons: 1h, 1d, 1w, 1m */
@@ -1134,12 +1115,162 @@ body.trading-page-active .app-bottom-nav {
 }
 
 .col-symbol {
-  width: 78px;
-  min-width: 78px;
+  width: 98px;
+  min-width: 98px;
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+.btn-watchlist-star {
+  background: transparent;
+  border: none;
+  padding: 2px;
+  margin: 0;
+  color: var(--text-muted);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  flex-shrink: 0;
+  transition: color 0.15s ease, transform 0.15s ease, background 0.15s ease;
+}
+
+.btn-watchlist-star:hover {
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.12);
+}
+
+.btn-watchlist-star.active {
+  color: #f59e0b;
+}
+
+.btn-trading-watchlist {
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-color);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: all 0.2s ease;
+}
+
+.btn-trading-watchlist:hover {
+  color: #fbbf24;
+  border-color: rgba(245, 158, 11, 0.45);
+  background: rgba(245, 158, 11, 0.12);
+}
+
+.btn-trading-watchlist.active {
+  color: #f59e0b;
+  border-color: rgba(245, 158, 11, 0.55);
+  background: rgba(245, 158, 11, 0.16);
+}
+
+.btn-trading-alert {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-color);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: all 0.2s ease;
+}
+
+.btn-trading-alert:hover {
+  color: #38bdf8;
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.12);
+}
+
+.btn-trading-alert.has-alert {
+  color: #38bdf8;
+  border-color: rgba(56, 189, 248, 0.5);
+  background: rgba(56, 189, 248, 0.14);
+}
+
+.alert-active-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent-primary);
+  box-shadow: 0 0 6px var(--accent-primary);
+}
+
+@keyframes priceFlashUp {
+  0% { color: #34d399; text-shadow: 0 0 12px rgba(16, 185, 129, 0.7); }
+  100% { color: #ffffff; text-shadow: none; }
+}
+
+@keyframes priceFlashDown {
+  0% { color: #f87171; text-shadow: 0 0 12px rgba(239, 68, 68, 0.7); }
+  100% { color: #ffffff; text-shadow: none; }
+}
+
+.price-flash-up {
+  animation: priceFlashUp 0.35s ease-out;
+}
+
+.price-flash-down {
+  animation: priceFlashDown 0.35s ease-out;
+}
+
+.price-alert-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.6rem 0.75rem;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+}
+
+.price-alert-dir {
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 5px;
+}
+
+.price-alert-dir.above {
+  background: rgba(16, 185, 129, 0.16);
+  color: #34d399;
+}
+
+.price-alert-dir.below {
+  background: rgba(239, 68, 68, 0.16);
+  color: #f87171;
+}
+
+.market-owned-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.65rem;
+  font-weight: 700;
+  color: var(--accent-primary);
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.3);
+  border-radius: 6px;
+  padding: 2px 7px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .market-symbol {
@@ -1153,6 +1284,9 @@ body.trading-page-active .app-bottom-nav {
 .col-name {
   flex: 1 1 140px;
   min-width: 110px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1668,11 +1802,60 @@ body.trading-page-active .app-bottom-nav {
     transform: translateY(-1px);
 }
 
+.trading-mobile-sticky-bar {
+    display: none;
+}
+
+.trading-sticky-btn {
+    flex: 1;
+    min-height: 44px;
+    border: none;
+    border-radius: 10px;
+    font-size: 0.85rem;
+    font-weight: 800;
+    letter-spacing: 0.03em;
+    color: #fff;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    transition: transform 0.15s ease, filter 0.15s ease;
+}
+
+.trading-sticky-btn:active {
+    transform: scale(0.97);
+}
+
+.trading-sticky-buy {
+    background: linear-gradient(135deg, var(--accent-primary) 0%, #059669 100%);
+    box-shadow: 0 4px 14px rgba(16, 185, 129, 0.3);
+}
+
+.trading-sticky-sell {
+    background: linear-gradient(135deg, var(--accent-danger) 0%, #dc2626 100%);
+    box-shadow: 0 4px 14px rgba(239, 68, 68, 0.3);
+}
+
 /* ══════════════════════════════════════════════════════════════════════
    RESPONSIVE BREAKPOINTS (FULL-WIDTH MOBILE / TABLET FIT)
 ══════════════════════════════════════════════════════════════════════ */
 
 @media (max-width: 992px) {
+    .trading-mobile-sticky-bar {
+        display: flex;
+        position: fixed;
+        bottom: 0;
+        left: 0;
+        right: 0;
+        gap: 0.6rem;
+        padding: 0.65rem 1rem calc(0.65rem + env(safe-area-inset-bottom, 0px));
+        background: rgba(14, 14, 18, 0.96);
+        border-top: 1px solid var(--border-color);
+        z-index: 2050;
+        box-sizing: border-box;
+    }
+
     .trading-main-layout {
         flex-direction: column !important;
         width: 100% !important;
@@ -1698,7 +1881,7 @@ body.trading-page-active .app-bottom-nav {
         min-width: 100% !important;
         flex: none !important;
         box-sizing: border-box !important;
-        padding: 1rem 1rem calc(2.5rem + env(safe-area-inset-bottom, 0px)) 1rem !important;
+        padding: 1rem 1rem calc(5.25rem + env(safe-area-inset-bottom, 0px)) 1rem !important;
         border-top: none !important;
     }
 
@@ -1724,7 +1907,7 @@ body.trading-page-active .app-bottom-nav {
     }
 
     .tp-right-col {
-        padding: 0.75rem 0.75rem calc(3rem + env(safe-area-inset-bottom, 0px)) 0.75rem !important;
+        padding: 0.75rem 0.75rem calc(5.25rem + env(safe-area-inset-bottom, 0px)) 0.75rem !important;
     }
 
     .pos-metrics {

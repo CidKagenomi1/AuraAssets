@@ -436,6 +436,7 @@
   .modal-content {
     max-width: 100% !important;
     max-height: 92vh !important;
+    max-height: 92dvh !important;
     border-radius: var(--radius-lg) var(--radius-lg) 0 0 !important;
   }
 }
@@ -727,8 +728,16 @@
     flex-direction: column;
   }
 
+  .bottom-nav-label {
+    font-size: 0.64rem;
+    font-weight: 700;
+    line-height: 1.1;
+    margin-top: 2px;
+    letter-spacing: 0.01em;
+  }
+
   .app-main {
-    padding-bottom: 70px !important;
+    padding-bottom: 74px !important;
   }
 }
 
@@ -746,10 +755,6 @@
   .topbar-time {
     padding: 0.3rem 0.5rem !important;
     font-size: 0.78rem !important;
-  }
-
-  .topbar-right .btn-icon:not(:last-child):not(:first-child) {
-    display: none !important;
   }
 }
 
@@ -835,7 +840,7 @@
 
   @media (max-width: 992px) {
     .app-main {
-      padding-bottom: calc(70px + env(safe-area-inset-bottom)) !important;
+      padding-bottom: calc(74px + env(safe-area-inset-bottom)) !important;
     }
   }
 }
@@ -847,7 +852,8 @@ button, a, [role="button"],
 .commodity-filter-btn, .btn-commodity-chart, .btn-commodity-buy, .btn-commodity-sell,
 .funds-category-toggle, .etf-sector-pill, .btn-buy-rd, .btn-sell-rd,
 .btn-buy-alloc, .btn-buy-pct, .btn-sell-pct,
-.sector-pill, .btn-sort, .btn-actionable-trade, .news-filter-btn, .btn-trigger-news, .market-filter-select {
+.sector-pill, .btn-sort, .btn-actionable-trade, .news-filter-btn, .btn-trigger-news, .market-filter-select,
+.btn-watchlist-star, .btn-market-watchlist, .btn-market-owned, .trading-sticky-btn, #btn-trading-watchlist, #btn-trading-alert {
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
 }
@@ -859,7 +865,8 @@ button, a, [role="button"],
 .dashboard-sidebar,
 .biz-tab-group,
 .view-tabs,
-.tab-group {
+.tab-group,
+.commodity-filter-strip {
   -webkit-overflow-scrolling: touch;
   scroll-behavior: smooth;
 }
@@ -1044,7 +1051,15 @@ button, a, [role="button"],
     box-sizing: border-box !important;
   }
 
-  /* Sector Filter Buttons */
+  /* Sector Filter Strip & Buttons */
+  .commodity-filter-strip {
+    -webkit-overflow-scrolling: touch !important;
+    scrollbar-width: none !important;
+    padding-bottom: 4px !important;
+  }
+  .commodity-filter-strip::-webkit-scrollbar {
+    display: none !important;
+  }
   .commodity-filter-btn {
     min-height: 40px !important;
     flex-shrink: 0 !important;
@@ -1056,6 +1071,8 @@ button, a, [role="button"],
   /* Sector Banner */
   .commodity-sector-banner {
     padding: 0.65rem 0.85rem !important;
+    flex-wrap: wrap !important;
+    gap: 0.5rem !important;
   }
 
   /* Commodity Cards Grid Collapse */
@@ -1082,14 +1099,19 @@ button, a, [role="button"],
   .commodity-card-actions button {
     min-height: 40px !important;
     font-size: 0.78rem !important;
+    padding: 0 10px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 5px !important;
     touch-action: manipulation !important;
   }
   .commodity-card-actions .btn-commodity-chart {
     flex: 0 0 auto !important;
-    padding: 0 10px !important;
+    padding: 0 12px !important;
   }
 
-  /* Plotly Chart Modal Mobile Height */
+  /* Commodity Chart Modal Mobile Height */
   #commodity-plotly-chart {
     height: 270px !important;
     width: 100% !important;
@@ -1185,8 +1207,31 @@ button, a, [role="button"],
   }
 
   .commodity-card-actions button {
-    font-size: 0.74rem !important;
-    padding: 0 4px !important;
+    font-size: 0.76rem !important;
+    padding: 0 10px !important;
+  }
+
+  #commodity-plotly-chart {
+    height: 240px !important;
+  }
+
+  .commodity-modal-header,
+  .commodity-modal-summary {
+    flex-direction: column !important;
+    align-items: flex-start !important;
+  }
+
+  .commodity-modal-price {
+    text-align: left !important;
+    width: 100% !important;
+  }
+
+  .commodity-modal-footer {
+    flex-direction: column !important;
+    align-items: stretch !important;
+  }
+  .commodity-modal-footer button {
+    width: 100% !important;
   }
 }
 
@@ -1353,6 +1398,21 @@ button, a, [role="button"],
     padding: 5px 12px !important;
     font-size: 0.72rem !important;
     touch-action: manipulation !important;
+  }
+
+  /* Market Watchlist Star Compact Touch Target */
+  .btn-watchlist-star {
+    width: 32px !important;
+    height: 32px !important;
+    min-height: 32px !important;
+    padding: 0 !important;
+  }
+  .btn-trading-watchlist,
+  .btn-trading-alert {
+    width: 38px !important;
+    height: 38px !important;
+    min-height: 38px !important;
+    padding: 0 !important;
   }
 
   /* Passive Income Type Dropdown Full-width on Mobile */
@@ -1578,6 +1638,29 @@ button, a, [role="button"],
   }
   .staking-card-actions {
     flex-direction: column !important;
+  }
+}
+
+/* ── MOBILE GPU LITE MODE (DISABLE HEAVY BLUR) ─── */
+@media (max-width: 768px) {
+  .app-topbar,
+  .app-bottom-nav,
+  .panel-card,
+  .card,
+  .order-form-card,
+  .trading-top-asset-header,
+  .news-filter-bar,
+  .glossary-popover,
+  .modal-content {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  .app-topbar,
+  .app-bottom-nav,
+  .trading-top-asset-header,
+  .modal-content {
+    background-color: rgba(18, 18, 22, 0.97) !important;
   }
 }
 

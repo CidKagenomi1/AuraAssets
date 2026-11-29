@@ -6,7 +6,7 @@
 import stockMarket from '../../../trading/StockMarket.js';
 import cryptoMarket from '../../../trading/CryptoMarket.js';
 import tradingSignalManager from '../../../trading/TradingSignalManager.js';
-import { SECTOR_COLORS, buildStockRow, buildCryptoRow, getVolatilityLevel, buildMarketTableHeader } from '../MarketRows.js';
+import { SECTOR_COLORS, buildStockRow, buildCryptoRow, getVolatilityLevel, buildMarketTableHeader, getWatchlistSet } from '../MarketRows.js';
 
 export class StockCryptoSubView {
   constructor(options = {}) {
@@ -16,6 +16,8 @@ export class StockCryptoSubView {
     this.marketRiskFilter = 'all';
     this.marketSectorFilter = 'all';
     this.onUpdate = options.onUpdate || (() => {});
+    this._searchDebounce = null;
+    this._watchlistBound = false;
   }
 
   setUpdateCallback(cb) {
@@ -28,19 +30,53 @@ export class StockCryptoSubView {
 
     if (searchInput) {
       searchInput.addEventListener('input', (e) => {
-        this.marketFilter = e.target.value.toLowerCase().trim();
+        const val = e.target.value.toLowerCase().trim();
+        this.marketFilter = val;
         if (clearBtn) {
-          clearBtn.style.display = this.marketFilter ? 'block' : 'none';
+          clearBtn.style.display = val ? 'block' : 'none';
         }
-        this.onUpdate();
+        if (this._searchDebounce) clearTimeout(this._searchDebounce);
+        this._searchDebounce = setTimeout(() => {
+          this.onUpdate();
+        }, 150);
       });
     }
 
     if (clearBtn) {
       clearBtn.addEventListener('click', () => {
+        if (this._searchDebounce) clearTimeout(this._searchDebounce);
         if (searchInput) searchInput.value = '';
         this.marketFilter = '';
         clearBtn.style.display = 'none';
+        this.onUpdate();
+      });
+    }
+
+    // Quick Watchlist Toggle Button
+    const quickWatchlistBtn = document.getElementById('btn-quick-watchlist');
+    if (quickWatchlistBtn) {
+      quickWatchlistBtn.addEventListener('click', () => {
+        this.marketTrendFilter = this.marketTrendFilter === 'watchlist' ? 'all' : 'watchlist';
+        const trendSelectEl = document.getElementById('market-filter-trend');
+        if (trendSelectEl) trendSelectEl.value = this.marketTrendFilter;
+        this.onUpdate();
+      });
+    }
+
+    // Quick Owned Toggle Button
+    const quickOwnedBtn = document.getElementById('btn-quick-owned');
+    if (quickOwnedBtn) {
+      quickOwnedBtn.addEventListener('click', () => {
+        this.marketTrendFilter = this.marketTrendFilter === 'owned' ? 'all' : 'owned';
+        const trendSelectEl = document.getElementById('market-filter-trend');
+        if (trendSelectEl) trendSelectEl.value = this.marketTrendFilter;
+        this.onUpdate();
+      });
+    }
+
+    if (!this._watchlistBound && typeof window !== 'undefined') {
+      this._watchlistBound = true;
+      window.addEventListener('watchlistUpdated', () => {
         this.onUpdate();
       });
     }
@@ -241,7 +277,10 @@ export class StockCryptoSubView {
 
     // 2. Trend Filter
     if (this.marketTrendFilter !== 'all') {
-      if (this.marketTrendFilter === 'gainers') {
+      if (this.marketTrendFilter === 'watchlist') {
+        const watchlistSet = getWatchlistSet();
+        result = result.filter(item => watchlistSet.has(`${type}:${item.symbol}`));
+      } else if (this.marketTrendFilter === 'gainers') {
         result = result.filter(item => (item.change || 0) > 0);
       } else if (this.marketTrendFilter === 'losers') {
         result = result.filter(item => (item.change || 0) < 0);
@@ -304,12 +343,43 @@ export class StockCryptoSubView {
     return result;
   }
 
+  _syncQuickToolbarButtons(allItems, ownedMap, type) {
+    const watchlistSet = getWatchlistSet();
+    const count = (allItems || []).reduce((acc, item) => acc + (watchlistSet.has(`${type}:${item.symbol}`) ? 1 : 0), 0);
+    const countBadge = document.getElementById('market-watchlist-count');
+    const quickBtn = document.getElementById('btn-quick-watchlist');
+    if (countBadge) {
+      countBadge.textContent = count;
+      countBadge.style.display = count > 0 ? 'inline-block' : 'none';
+    }
+    if (quickBtn) {
+      quickBtn.classList.toggle('active-watchlist', this.marketTrendFilter === 'watchlist');
+    }
+
+    const ownedBadge = document.getElementById('market-owned-count');
+    const ownedBtn = document.getElementById('btn-quick-owned');
+    const ownedCount = ownedMap ? ownedMap.size : 0;
+    if (ownedBadge) {
+      ownedBadge.textContent = ownedCount;
+      ownedBadge.style.display = ownedCount > 0 ? 'inline-block' : 'none';
+    }
+    if (ownedBtn) {
+      ownedBtn.classList.toggle('active-owned', this.marketTrendFilter === 'owned');
+    }
+    return watchlistSet;
+  }
+
   renderStocksList(stocksList, allStocks) {
     if (!stocksList) return 0;
+    const ownedMap = new Map((stockMarket.getPortfolio() || []).map(h => [h.symbol, `${h.shares} lot`]));
+    const watchlistSet = this._syncQuickToolbarButtons(allStocks, ownedMap, 'stock');
     const stocks = this.filterAndSortItems(allStocks, 'stock');
     const tableHeader = buildMarketTableHeader('stock', this.marketSort);
     const rowsHTML = stocks.length > 0
-      ? stocks.map(s => buildStockRow(s)).join('')
+      ? stocks.map(s => buildStockRow(s, {
+          isWatchlisted: watchlistSet.has(`stock:${s.symbol}`),
+          ownedLabel: ownedMap.get(s.symbol) || ''
+        })).join('')
       : `
         <div class="market-empty-state" style="text-align:center; padding:2.5rem 1rem; color:var(--text-muted); background:rgba(255,255,255,0.02); border-radius:8px; border:1px dashed rgba(255,255,255,0.1);">
           <div style="font-size:2rem; margin-bottom:0.5rem;">🔍</div>
@@ -324,10 +394,15 @@ export class StockCryptoSubView {
 
   renderCryptoList(cryptoList, allCryptos) {
     if (!cryptoList) return 0;
+    const ownedMap = new Map((cryptoMarket.getWallet() || []).map(w => [w.symbol, `${cryptoMarket.formatAmount(w.amount)} ${w.symbol}`]));
+    const watchlistSet = this._syncQuickToolbarButtons(allCryptos, ownedMap, 'crypto');
     const cryptos = this.filterAndSortItems(allCryptos, 'crypto');
     const tableHeader = buildMarketTableHeader('crypto', this.marketSort);
     const rowsHTML = cryptos.length > 0
-      ? cryptos.map(c => buildCryptoRow(c)).join('')
+      ? cryptos.map(c => buildCryptoRow(c, {
+          isWatchlisted: watchlistSet.has(`crypto:${c.symbol}`),
+          ownedLabel: ownedMap.get(c.symbol) || ''
+        })).join('')
       : `
         <div class="market-empty-state" style="text-align:center; padding:2.5rem 1rem; color:var(--text-muted); background:rgba(255,255,255,0.02); border-radius:8px; border:1px dashed rgba(255,255,255,0.1);">
           <div style="font-size:2rem; margin-bottom:0.5rem;">🔍</div>
@@ -351,7 +426,7 @@ export class StockCryptoSubView {
       chips.push({ type: 'search', label: `Cari: "${this.marketFilter}"` });
     }
     if (this.marketTrendFilter !== 'all') {
-      const labels = { gainers: 'Gainers (+)', losers: 'Losers (-)', signals: 'Signal Aktif', owned: 'Dimiliki' };
+      const labels = { watchlist: 'Watchlist', gainers: 'Gainers (+)', losers: 'Losers (-)', signals: 'Signal Aktif', owned: 'Dimiliki' };
       chips.push({ type: 'trend', label: `Tren: ${labels[this.marketTrendFilter] || this.marketTrendFilter}` });
     }
     if (this.marketRiskFilter !== 'all') {
@@ -426,7 +501,7 @@ export class StockCryptoSubView {
           filtersUsed.push(riskLabels[this.marketRiskFilter] || this.marketRiskFilter);
         }
         if (this.marketTrendFilter !== 'all') {
-          const trendLabels = { gainers: 'Gainers', losers: 'Losers', signals: 'Signal Aktif', owned: 'Dimiliki' };
+          const trendLabels = { watchlist: 'Watchlist', gainers: 'Gainers', losers: 'Losers', signals: 'Signal Aktif', owned: 'Dimiliki' };
           filtersUsed.push(trendLabels[this.marketTrendFilter] || this.marketTrendFilter);
         }
         if (this.marketSort.key !== 'default') {

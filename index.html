@@ -3,10 +3,17 @@
 
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>AuraAssets - Enterprise Portfolio Workspace</title>
   <meta name="description" content="Sistem analitis portofolio investasi dan operasi bisnis profesional.">
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2310b981' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='2' y='11' width='20' height='11' rx='2'/><circle cx='12' cy='16.5' r='1.5'/><path d='M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6'/></svg>">
+  <meta name="theme-color" content="#09090b">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="AuraAssets">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icons/icon-192.png">
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -15,8 +22,6 @@
   <link rel="stylesheet" href="/src/styles/trading.css">
   <link rel="stylesheet" href="/src/styles/compact.css">
   <link rel="stylesheet" href="/src/styles/mobile.css">
-  <!-- Plotly.js for high-performance interactive trading charts -->
-  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js" charset="utf-8"></script>
 </head>
 
 <body>
@@ -508,8 +513,8 @@
               <!-- Tab Navigation for mobile -->
               <div class="mobile-footer-tabs" style="display: none; width: 100%; gap: 0.5rem; margin-bottom: 0.5rem; grid-column: span 12;">
                 <button class="footer-tab-btn active" data-tab-target="milestones" style="
-                  flex: 1; padding: 8px; font-size: 0.8rem; font-weight: 700; border-radius: 8px; border: 1px solid var(--border-color); background: rgba(255,255,255,0.02); color: var(--text-muted); cursor: pointer; transition: all 0.2s;
-                ">Milestone</button>
+                  flex: 1; padding: 8px; font-size: 0.8rem; font-weight: 700; border-radius: 8px; border: 1px solid var(--border-color); background: rgba(255,255,255,0.02); color: var(--text-muted); cursor: pointer; transition: all 0.2s; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+                "><span>Milestone</span><span id="mobile-milestone-dot" class="ready-dot" style="display:none;"></span></button>
                 <button class="footer-tab-btn" data-tab-target="transactions" style="
                   flex: 1; padding: 8px; font-size: 0.8rem; font-weight: 700; border-radius: 8px; border: 1px solid var(--border-color); background: rgba(255,255,255,0.02); color: var(--text-muted); cursor: pointer; transition: all 0.2s;
                 ">Transaksi</button>
@@ -521,6 +526,7 @@
                     <span style="display:inline-flex; align-items:center; margin-right:4px;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--accent-warning)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg></span>
                     Milestone Keuangan
                   </h2>
+                  <span id="milestone-claimable-badge" class="milestone-ready-badge" style="display:none;"></span>
                 </div>
                 <div id="milestones-list" style="display:flex;flex-direction:column;gap:0.5rem;">
                   <!-- Injected by HomeScreen -->
@@ -599,6 +605,20 @@
                 </button>
               </div>
 
+              <!-- Button Toggle Watchlist -->
+              <button type="button" id="btn-quick-watchlist" class="btn-market-filter btn-market-watchlist" title="Tampilkan Aset Watchlist / Favorit">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                <span>Watchlist</span>
+                <span id="market-watchlist-count" class="filter-count-badge" style="display: none;">0</span>
+              </button>
+
+              <!-- Button Toggle Owned -->
+              <button type="button" id="btn-quick-owned" class="btn-market-filter btn-market-owned" title="Tampilkan Aset yang Dimiliki">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg>
+                <span>Dimiliki</span>
+                <span id="market-owned-count" class="filter-count-badge" style="display: none;">0</span>
+              </button>
+
               <!-- Button Toggle Filter Panel -->
               <button type="button" id="btn-toggle-market-filter" class="btn-market-filter" title="Buka / Tutup Filter Lanjutan">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -631,6 +651,7 @@
                   <label for="market-filter-trend">Tren & Status Pasar</label>
                   <select id="market-filter-trend" class="market-filter-select" title="Filter Tren & Status Pasar">
                     <option value="all">Semua Tren</option>
+                    <option value="watchlist">Watchlist / Favorit</option>
                     <option value="gainers">🟢 Gainers (Naik +)</option>
                     <option value="losers">🔴 Losers (Turun -)</option>
                     <option value="signals">🔥 Signal Aktif</option>

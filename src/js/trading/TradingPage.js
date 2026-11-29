@@ -21,6 +21,8 @@ import tradeHistoryPanel from './panels/TradeHistoryPanel.js';
 import assetSearchModal from './panels/AssetSearchModal.js';
 import { Icons } from '../ui/Icons.js';
 import auraEconomy from './AuraEconomyEngine.js';
+import { isWatchlisted } from '../ui/views/MarketRows.js';
+import priceAlertManager from './PriceAlertManager.js';
 
 class TradingPage {
   constructor() {
@@ -31,6 +33,7 @@ class TradingPage {
     this.activeTimeframe = '1d';
     this.chart = null;
     this._resizeListener = null;
+    this._lastPrice = null;
   }
 
   /**
@@ -86,6 +89,9 @@ class TradingPage {
     const high24h = asset.high24h || asset.price * 1.04;
     const low24h = asset.low24h || asset.price * 0.96;
     const obRatio = this.getOrderBookRatio(asset, this.currentAsset, this.assetType);
+    const favActive = isWatchlisted(this.assetType, this.currentAsset);
+    const hasAlert = priceAlertManager.getAlerts(this.assetType, this.currentAsset).length > 0;
+    this._lastPrice = asset.price;
 
     const tradingPageHTML = `
       <div id="trading-page" class="trading-page" style="position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg-main); z-index: 1000; overflow: hidden; border-radius: 0;">
@@ -107,6 +113,13 @@ class TradingPage {
           </div>
 
           <div class="asset-price-right">
+            <button type="button" id="btn-trading-alert" class="btn-trading-alert ${hasAlert ? 'has-alert' : ''}" aria-label="Atur Alert Harga" title="Atur Alert Harga Target">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+              <span class="alert-active-dot" style="display: ${hasAlert ? 'block' : 'none'};"></span>
+            </button>
+            <button type="button" id="btn-trading-watchlist" class="btn-trading-watchlist ${favActive ? 'active' : ''}" aria-label="${favActive ? 'Hapus dari Watchlist' : 'Tambah ke Watchlist'}" title="${favActive ? 'Hapus dari Watchlist' : 'Tambah ke Watchlist'}">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="${favActive ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+            </button>
             <div style="display: flex; flex-direction: column; align-items: flex-end; flex-shrink: 0; min-width: max-content;">
               <div id="strip-price" style="font-size: 1.15rem; font-weight: 800; color: #ffffff; letter-spacing: -0.02em; white-space: nowrap;">
                 ${this.formatPrice(asset.price)}
@@ -334,6 +347,18 @@ class TradingPage {
             </div>
           </div>
         </div>
+
+        <!-- ══ MOBILE STICKY QUICK BUY/SELL BAR ═══════════════════════════ -->
+        <div id="trading-mobile-sticky-bar" class="trading-mobile-sticky-bar">
+          <button type="button" id="btn-mobile-quick-buy" class="trading-sticky-btn trading-sticky-buy">
+            ${Icons.arrowUp(15, '#fff')}
+            <span>BELI ${this.currentAsset}</span>
+          </button>
+          <button type="button" id="btn-mobile-quick-sell" class="trading-sticky-btn trading-sticky-sell">
+            ${Icons.arrowDown(15, '#fff')}
+            <span>JUAL ${this.currentAsset}</span>
+          </button>
+        </div>
       </div>
     `;
 
@@ -388,7 +413,10 @@ class TradingPage {
    */
   startRealTimeUpdates() {
     if (this.updateInterval) clearInterval(this.updateInterval);
-    this.updateInterval = setInterval(() => this.updatePrice(), 3000);
+    this.updateInterval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      this.updatePrice();
+    }, 3000);
   }
 
   /**
@@ -512,6 +540,14 @@ class TradingPage {
 
     if (stripPriceEl) {
       stripPriceEl.textContent = this.formatPrice(asset.price);
+      if (this._lastPrice !== null && asset.price !== this._lastPrice) {
+        const cls = asset.price > this._lastPrice ? 'price-flash-up' : 'price-flash-down';
+        stripPriceEl.classList.remove('price-flash-up', 'price-flash-down');
+        void stripPriceEl.offsetWidth;
+        stripPriceEl.classList.add(cls);
+        setTimeout(() => stripPriceEl.classList.remove('price-flash-up', 'price-flash-down'), 350);
+      }
+      this._lastPrice = asset.price;
     }
     if (stripChangeEl) {
       const changeVal = asset.change || 0;
@@ -623,6 +659,55 @@ class TradingPage {
       this.openAssetSearch();
     });
 
+    // Watchlist star toggle in header
+    document.getElementById('btn-trading-watchlist')?.addEventListener('click', (e) => {
+      if (typeof window.toggleMarketWatchlist === 'function') {
+        const active = window.toggleMarketWatchlist(this.assetType, this.currentAsset, e);
+        const btn = document.getElementById('btn-trading-watchlist');
+        if (btn) {
+          btn.classList.toggle('active', active);
+          btn.setAttribute('aria-label', active ? 'Hapus dari Watchlist' : 'Tambah ke Watchlist');
+          btn.setAttribute('title', active ? 'Hapus dari Watchlist' : 'Tambah ke Watchlist');
+          const poly = btn.querySelector('svg');
+          if (poly) poly.setAttribute('fill', active ? 'currentColor' : 'none');
+        }
+      }
+    });
+
+    // Price Alert modal trigger in header
+    document.getElementById('btn-trading-alert')?.addEventListener('click', () => {
+      const latestAsset = this.getAsset();
+      if (latestAsset) this.showPriceAlertModal(latestAsset);
+    });
+
+    if (this._onPriceAlertsUpdated) {
+      window.removeEventListener('priceAlertsUpdated', this._onPriceAlertsUpdated);
+    }
+    this._onPriceAlertsUpdated = () => this._syncAlertIndicator();
+    window.addEventListener('priceAlertsUpdated', this._onPriceAlertsUpdated);
+
+    // Mobile sticky quick Buy / Sell bar
+    const focusOrderSide = (side) => {
+      const targetTab = document.querySelector(`.order-tab-btn[data-side="${side}"]`);
+      if (targetTab) targetTab.click();
+      const orderContainer = document.getElementById('trading-order-panel-container');
+      if (orderContainer) {
+        orderContainer.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+      const orderCard = document.querySelector('.order-form-card');
+      if (orderCard) {
+        orderCard.style.boxShadow = side === 'buy'
+          ? '0 0 0 2px rgba(16, 185, 129, 0.55), 0 12px 32px rgba(0, 0, 0, 0.4)'
+          : '0 0 0 2px rgba(239, 68, 68, 0.55), 0 12px 32px rgba(0, 0, 0, 0.4)';
+        setTimeout(() => {
+          orderCard.style.boxShadow = '';
+        }, 900);
+      }
+    };
+
+    document.getElementById('btn-mobile-quick-buy')?.addEventListener('click', () => focusOrderSide('buy'));
+    document.getElementById('btn-mobile-quick-sell')?.addEventListener('click', () => focusOrderSide('sell'));
+
     // Timeframe selector (1h, 1d, 1w, 1m)
     document.querySelectorAll('.btn-timeframe').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -686,6 +771,113 @@ class TradingPage {
       }
     };
     gameState.on('orderBookUpdate', this._orderBookHandler);
+  }
+
+  _syncAlertIndicator() {
+    const btn = document.getElementById('btn-trading-alert');
+    if (!btn || !this.currentAsset) return;
+    const hasAlert = priceAlertManager.getAlerts(this.assetType, this.currentAsset).length > 0;
+    btn.classList.toggle('has-alert', hasAlert);
+    const dot = btn.querySelector('.alert-active-dot');
+    if (dot) dot.style.display = hasAlert ? 'block' : 'none';
+  }
+
+  showPriceAlertModal(asset) {
+    const symbol = this.currentAsset;
+    const assetType = this.assetType;
+
+    const renderModalBody = () => {
+      const alerts = priceAlertManager.getAlerts(assetType, symbol);
+      const listHTML = alerts.length > 0
+        ? alerts.map(a => `
+            <div class="price-alert-item">
+              <div>
+                <span class="price-alert-dir ${a.direction}">${a.direction === 'above' ? 'Naik ≥' : 'Turun ≤'}</span>
+                <strong style="color:#fff;margin-left:6px;">${this.formatPrice(a.targetPrice)}</strong>
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm btn-remove-alert" data-alert-id="${a.id}" style="min-height:32px;padding:4px 10px;">Hapus</button>
+            </div>
+          `).join('')
+        : `<div style="font-size:0.78rem;color:var(--text-muted);text-align:center;padding:0.75rem;background:rgba(255,255,255,0.02);border-radius:8px;border:1px dashed rgba(255,255,255,0.1);">Belum ada alert harga aktif untuk ${symbol}.</div>`;
+
+      const defaultTarget = asset.price >= 1 ? (asset.price * 1.05).toFixed(2) : (asset.price * 1.05).toFixed(4);
+      const content = `
+        <div style="display:flex;flex-direction:column;gap:1rem;">
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:0.75rem 0.9rem;background:rgba(255,255,255,0.03);border:1px solid var(--border-color);border-radius:10px;">
+            <span style="font-size:0.78rem;color:var(--text-muted);">Harga Pasar ${symbol}</span>
+            <strong style="font-size:1rem;color:#fff;">${this.formatPrice(asset.price)}</strong>
+          </div>
+
+          <div>
+            <div style="font-size:0.72rem;font-weight:700;text-transform:uppercase;color:var(--text-muted);margin-bottom:0.45rem;">Alert Aktif (${alerts.length})</div>
+            <div style="display:flex;flex-direction:column;gap:0.4rem;">${listHTML}</div>
+          </div>
+
+          <div style="border-top:1px solid rgba(255,255,255,0.08);padding-top:0.85rem;display:flex;flex-direction:column;gap:0.65rem;">
+            <div style="font-size:0.75rem;font-weight:700;color:#fff;">Buat Alert Baru</div>
+            <div style="display:grid;grid-template-columns:1fr 1.2fr;gap:0.5rem;">
+              <select id="alert-direction-select" class="market-filter-select" style="width:100%;min-height:42px;">
+                <option value="above">Naik ≥ (Target Atas)</option>
+                <option value="below">Turun ≤ (Target Bawah)</option>
+              </select>
+              <input type="number" inputmode="decimal" step="any" id="alert-target-input" class="form-input" value="${defaultTarget}" style="min-height:42px;font-weight:700;">
+            </div>
+            <div class="commodity-quick-pills" style="display:flex;gap:0.4rem;flex-wrap:wrap;">
+              <button type="button" class="btn-alert-pct" data-offset="-0.05" style="flex:1;padding:6px;border-radius:6px;border:1px solid rgba(239,68,68,0.3);background:rgba(239,68,68,0.08);color:#f87171;font-size:0.74rem;font-weight:700;cursor:pointer;">-5%</button>
+              <button type="button" class="btn-alert-pct" data-offset="-0.02" style="flex:1;padding:6px;border-radius:6px;border:1px solid rgba(239,68,68,0.3);background:rgba(239,68,68,0.08);color:#f87171;font-size:0.74rem;font-weight:700;cursor:pointer;">-2%</button>
+              <button type="button" class="btn-alert-pct" data-offset="0.02" style="flex:1;padding:6px;border-radius:6px;border:1px solid rgba(16,185,129,0.3);background:rgba(16,185,129,0.08);color:#34d399;font-size:0.74rem;font-weight:700;cursor:pointer;">+2%</button>
+              <button type="button" class="btn-alert-pct" data-offset="0.05" style="flex:1;padding:6px;border-radius:6px;border:1px solid rgba(16,185,129,0.3);background:rgba(16,185,129,0.08);color:#34d399;font-size:0.74rem;font-weight:700;cursor:pointer;">+5%</button>
+            </div>
+            <button type="button" id="btn-save-price-alert" class="btn btn-primary" style="width:100%;min-height:42px;font-weight:800;">Simpan Alert Harga</button>
+          </div>
+        </div>
+      `;
+
+      ui.showModal({
+        title: `Alert Harga ${symbol}`,
+        content,
+        onShow: () => {
+          const dirSelect = document.getElementById('alert-direction-select');
+          const targetInput = document.getElementById('alert-target-input');
+
+          document.querySelectorAll('.btn-alert-pct').forEach(btn => {
+            btn.addEventListener('click', () => {
+              const offset = parseFloat(btn.dataset.offset);
+              const val = asset.price * (1 + offset);
+              if (targetInput) {
+                targetInput.value = asset.price >= 1 ? val.toFixed(2) : val.toFixed(4);
+              }
+              if (dirSelect) {
+                dirSelect.value = offset < 0 ? 'below' : 'above';
+              }
+            });
+          });
+
+          document.querySelectorAll('.btn-remove-alert').forEach(btn => {
+            btn.addEventListener('click', () => {
+              priceAlertManager.removeAlert(btn.dataset.alertId);
+              this._syncAlertIndicator();
+              renderModalBody();
+            });
+          });
+
+          document.getElementById('btn-save-price-alert')?.addEventListener('click', () => {
+            const targetPrice = parseFloat(targetInput?.value);
+            const direction = dirSelect?.value || 'above';
+            try {
+              priceAlertManager.addAlert({ type: assetType, symbol, targetPrice, direction });
+              this._syncAlertIndicator();
+              ui.success(`Alert ${symbol} dipasang pada ${this.formatPrice(targetPrice)}`);
+              renderModalBody();
+            } catch (err) {
+              ui.error(err.message);
+            }
+          });
+        }
+      });
+    };
+
+    renderModalBody();
   }
 
   /**
@@ -758,6 +950,10 @@ class TradingPage {
     if (this._onCandlesRefreshed) {
       window.removeEventListener('marketCandlesRefreshed', this._onCandlesRefreshed);
       this._onCandlesRefreshed = null;
+    }
+    if (this._onPriceAlertsUpdated) {
+      window.removeEventListener('priceAlertsUpdated', this._onPriceAlertsUpdated);
+      this._onPriceAlertsUpdated = null;
     }
     this.stopRealTimeUpdates();
 

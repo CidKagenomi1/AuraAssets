@@ -43,13 +43,13 @@ export function updateMobileBottomNav(activeView, onViewSwitch) {
 
     let html = '';
 
-    // Render Bottom Row - Main / Active Prominent - Icons only
+    // Render Bottom Row - Main / Active Prominent - Icons + short label
     html += `
       <div class="bottom-nav-tier tier-bottom" style="
         display: grid;
         grid-template-columns: repeat(${bottomItems.length}, 1fr);
         width: 100%;
-        height: 52px;
+        height: 58px;
         align-items: center;
         justify-items: center;
         background: rgba(24, 24, 27, 0.95);
@@ -62,29 +62,37 @@ export function updateMobileBottomNav(activeView, onViewSwitch) {
           const isActive = isMenu ? isSecondaryActive && !isBankActive : (isBank ? isBankActive : item.id === activeView);
           if (isActive) {
             return `
-              <button class="bottom-nav-tier-btn nav-btn active prominent" data-view="${item.id}" style="
+              <button type="button" class="bottom-nav-tier-btn nav-btn active prominent" data-view="${item.id}" aria-label="${item.label}" title="${item.label}" style="
                 display: flex;
                 flex-direction: column;
                 align-items: center;
                 justify-content: center;
-                background: linear-gradient(135deg, var(--accent-primary) 0%, #059669 100%);
+                background: transparent;
                 border: none;
-                color: #000;
-                width: 42px;
-                height: 42px;
-                border-radius: 50%;
-                box-shadow: 0 4px 12px rgba(16, 185, 129, 0.4);
+                color: var(--accent-primary);
+                width: 100%;
+                height: 100%;
                 z-index: 20;
                 cursor: pointer;
                 transition: all 0.2s ease;
-                transform: translateY(-4px);
               ">
-                <span style="display: flex; align-items: center; justify-content: center; transform: scale(1.1);">${item.icon}</span>
+                <span style="
+                  display: flex;
+                  align-items: center;
+                  justify-content: center;
+                  width: 34px;
+                  height: 28px;
+                  border-radius: 999px;
+                  background: linear-gradient(135deg, var(--accent-primary) 0%, #059669 100%);
+                  color: #000;
+                  box-shadow: 0 3px 10px rgba(16, 185, 129, 0.4);
+                ">${item.icon}</span>
+                <span class="bottom-nav-label">${item.label}</span>
               </button>
             `;
           } else {
             return `
-              <button class="bottom-nav-tier-btn nav-btn" data-view="${item.id}" style="
+              <button type="button" class="bottom-nav-tier-btn nav-btn" data-view="${item.id}" aria-label="${item.label}" title="${item.label}" style="
                 display: flex;
                 flex-direction: column;
                 align-items: center;
@@ -97,7 +105,8 @@ export function updateMobileBottomNav(activeView, onViewSwitch) {
                 cursor: pointer;
                 transition: all 0.2s ease;
               ">
-                <span style="display: flex; align-items: center; justify-content: center;">${item.icon}</span>
+                <span style="display: flex; align-items: center; justify-content: center; width: 34px; height: 28px;">${item.icon}</span>
+                <span class="bottom-nav-label">${item.label}</span>
               </button>
             `;
           }
@@ -158,7 +167,7 @@ export function showBankMenu(onViewSwitch) {
     `;
 
     ui.showModal({
-      title: '🏛️ Layanan Perbankan',
+      title: 'Layanan Perbankan',
       content,
       onShow: () => {
         document.querySelectorAll('.bank-tile').forEach(tile => {
@@ -280,15 +289,15 @@ export function showMobileMenu(onViewSwitch) {
       }
     };
 
-    const secondaryIds = ['passive', 'savings', 'loan', 'transfer', 'history', 'donate', 'guide', 'settings', 'notifications'];
+    const secondaryIds = ['passive', 'history', 'donate', 'guide', 'settings', 'notifications'];
     const activeItems = secondaryIds
       .filter(id => !role.hiddenNav.includes(id))
       .map(id => navItems[id]);
 
     const groups = [
-      { key: 'finance', title: '💼 Keuangan, Pasif & Perbankan', items: activeItems.filter(i => i.group === 'finance') },
-      { key: 'social', title: '🤝 Sosial & Komunitas', items: activeItems.filter(i => i.group === 'social') },
-      { key: 'system', title: '⚙️ Bantuan & Pengaturan', items: activeItems.filter(i => i.group === 'system') }
+      { key: 'finance', title: 'Keuangan & Pasif', items: activeItems.filter(i => i.group === 'finance') },
+      { key: 'social', title: 'Sosial & Komunitas', items: activeItems.filter(i => i.group === 'social') },
+      { key: 'system', title: 'Bantuan & Pengaturan', items: activeItems.filter(i => i.group === 'system') }
     ];
 
     const content = `
@@ -323,7 +332,7 @@ export function showMobileMenu(onViewSwitch) {
     `;
 
     ui.showModal({
-      title: '⚡ Menu Layanan & Fitur',
+      title: 'Menu Layanan & Fitur',
       content,
       onShow: () => {
         document.querySelectorAll('.menu-item-mobile-row').forEach(el => {

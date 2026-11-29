@@ -28,6 +28,16 @@ class HomeScreen {
         this.activeTimeframe = '1D';
         this.activeMoversTab = 'gainers';
         this.activeMoversMarket = 'all';
+        this._changeDebounceTimer = null;
+        this._visibilityBound = false;
+    }
+
+    isHomeVisible() {
+        if (typeof document === 'undefined') return false;
+        if (document.hidden) return false;
+        if (document.body.classList.contains('trading-page-active')) return false;
+        const homeEl = document.getElementById('view-home');
+        return Boolean(homeEl && homeEl.style.display !== 'none');
     }
 
     init() {
@@ -38,53 +48,81 @@ class HomeScreen {
         // Initialize dashboard main chart
         this.initDashboardChart();
 
-        // Listen for state changes
+        if (!this._visibilityBound && typeof document !== 'undefined') {
+            this._visibilityBound = true;
+            document.addEventListener('visibilitychange', () => {
+                if (!document.hidden && this.isHomeVisible()) {
+                    this.updateOverview();
+                }
+            });
+        }
+
+        // Listen for state changes (debounced & only rendered when Home is visible)
         gameState.on('change', (changeData) => {
             const path = changeData?.path || '';
             if (path.startsWith('gameTime') || path.startsWith('economy.')) return;
-            this.updateBalanceCard();
-            this.renderMilestones();
-            this.renderHomeCashflow();
-            this.updateDashboardChart();
-            this.renderOnboardingCard();
+            if (!this.isHomeVisible()) return;
+            if (this._changeDebounceTimer) clearTimeout(this._changeDebounceTimer);
+            this._changeDebounceTimer = setTimeout(() => {
+                if (!this.isHomeVisible()) return;
+                this.updateBalanceCard();
+                this.renderMilestones();
+                this.renderHomeCashflow();
+                this.updateDashboardChart();
+                this.renderOnboardingCard();
+            }, 120);
         });
         gameState.on('economyUpdate', () => {
+            if (!this.isHomeVisible()) return;
             this.renderMarketPulse();
             this.renderTopMovers();
         });
         gameState.on('stocksUpdate', () => {
+            if (!this.isHomeVisible()) return;
             this.renderTopMovers();
             if (this.activeTimeframe === '1D') {
                 this.updateDashboardChart();
             }
         });
         gameState.on('cryptoUpdate', () => {
+            if (!this.isHomeVisible()) return;
             this.renderTopMovers();
             this.renderHomeLaunchdrop();
             if (this.activeTimeframe === '1D') {
                 this.updateDashboardChart();
             }
         });
-        gameState.on('signalsUpdate', () => this.renderTopMovers());
+        gameState.on('signalsUpdate', () => {
+            if (!this.isHomeVisible()) return;
+            this.renderTopMovers();
+        });
         gameState.on('newsAlert', () => {
+            if (!this.isHomeVisible()) return;
             this.renderMarketPulse();
             this.renderNewsSnapshot();
         });
         gameState.on('newsUpdate', () => {
+            if (!this.isHomeVisible()) return;
             this.renderMarketPulse();
             this.renderNewsSnapshot();
         });
         gameState.on('careerUpdate', () => {
+            if (!this.isHomeVisible()) return;
             this.renderHomeCareer();
             this.renderHomeCashflow();
         });
-        gameState.on('utcTick', () => this.updateStatusBar());
+        gameState.on('utcTick', () => {
+            if (typeof document !== 'undefined' && document.hidden) return;
+            this.updateStatusBar();
+        });
         document.addEventListener('passiveIncomeTick', () => {
+            if (!this.isHomeVisible()) return;
             this.updateHomeLaunchdropLive();
         });
         gameState.on('dayPass', () => this.updateStatusBar());
         gameState.on('monthPass', () => {
             this.updateStatusBar();
+            if (!this.isHomeVisible()) return;
             this.renderMarketPulse();
             this.renderTopMovers();
             this.renderHomeCashflow();
@@ -101,6 +139,7 @@ class HomeScreen {
             this.renderOnboardingCard();
         });
         gameState.on('transaction', () => {
+            if (!this.isHomeVisible()) return;
             this.renderMilestones();
             this.renderHomeCashflow();
             this.renderHomeLaunchdrop();
@@ -109,11 +148,13 @@ class HomeScreen {
             this.renderOnboardingCard();
         });
         gameState.on('tickBalanceUpdate', () => {
+            if (!this.isHomeVisible()) return;
             if (this.activeTimeframe === '1D') {
                 this.updateDashboardChart();
             }
         });
         gameState.on('dailyBalanceUpdate', () => {
+            if (!this.isHomeVisible()) return;
             if (this.activeTimeframe !== '1D') {
                 this.updateDashboardChart();
             }
@@ -135,11 +176,17 @@ class HomeScreen {
         if (sessionStorage.getItem('aura_welcome_back_shown')) return;
 
         const lastActiveStr = localStorage.getItem('aura_last_active_time');
+        const prevNetWorthStr = localStorage.getItem('aura_last_networth');
         const now = Date.now();
+        const currentNW = gameState.getNetWorth ? gameState.getNetWorth() : gameState.getBalance();
         localStorage.setItem('aura_last_active_time', now.toString());
+        localStorage.setItem('aura_last_networth', Math.round(currentNW).toString());
 
         setInterval(() => {
+            if (typeof document !== 'undefined' && document.hidden) return;
             localStorage.setItem('aura_last_active_time', Date.now().toString());
+            const nw = gameState.getNetWorth ? gameState.getNetWorth() : gameState.getBalance();
+            localStorage.setItem('aura_last_networth', Math.round(nw).toString());
         }, 15000);
 
         if (!lastActiveStr) return;
@@ -165,15 +212,40 @@ class HomeScreen {
             awayText = `${diffMins} menit yang lalu`;
         }
 
-        const netWorth = gameState.getNetWorth ? gameState.getNetWorth() : gameState.getBalance();
+        const netWorth = currentNW;
         const balance = gameState.getBalance();
         const economyPhase = gameState.get('economy.phase') || 'RECOVERY';
         const phaseName = globalEconomy?.getPhaseName ? globalEconomy.getPhaseName(economyPhase) : economyPhase;
         const playerName = gameState.get('player.name') || 'Investor';
 
-        const stocks = Object.keys(gameState.get('stocks') || {}).length;
-        const crypto = Object.keys(gameState.get('crypto') || {}).length;
-        const totalAssets = stocks + crypto;
+        const prevNW = prevNetWorthStr ? Number(prevNetWorthStr) : null;
+        const deltaNW = (prevNW !== null && !isNaN(prevNW)) ? Math.round(netWorth - prevNW) : null;
+        const deltaPct = (deltaNW !== null && prevNW > 0) ? ((deltaNW / prevNW) * 100) : null;
+        const deltaPositive = (deltaNW || 0) >= 0;
+        const deltaHTML = deltaNW !== null
+            ? `<div style="font-size:0.74rem;font-weight:800;margin-top:4px;color:${deltaPositive ? '#10b981' : '#ef4444'};">
+                ${deltaPositive ? '▲ +' : '▼ -'}$ ${Math.abs(deltaNW).toLocaleString('en-US')}${deltaPct !== null ? ` (${deltaPct >= 0 ? '+' : ''}${deltaPct.toFixed(2)}%)` : ''} selama pergi
+               </div>`
+            : '';
+
+        const stockHoldings = stockMarket.getPortfolio ? (stockMarket.getPortfolio() || []) : [];
+        const cryptoHoldings = cryptoMarket.getWallet ? (cryptoMarket.getWallet() || []) : [];
+        const totalAssets = stockHoldings.length + cryptoHoldings.length;
+
+        let bestAsset = null;
+        [...stockHoldings, ...cryptoHoldings].forEach(h => {
+            if (!bestAsset || (h.profitPercent || 0) > (bestAsset.profitPercent || 0)) {
+                bestAsset = h;
+            }
+        });
+        const bestAssetHTML = bestAsset
+            ? `<div style="background: rgba(16,185,129,0.08); border: 1px solid rgba(16,185,129,0.25); border-radius: var(--radius-md); padding: 0.75rem 1rem; margin-bottom: 0.75rem; display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">
+                <span style="font-size: 0.75rem; color: var(--text-muted);">Aset Terkuat di Portofolio</span>
+                <strong style="font-size: 0.8rem; color: ${(bestAsset.profitPercent || 0) >= 0 ? '#10b981' : '#ef4444'};">
+                    ${escapeHtml(bestAsset.symbol)} (${(bestAsset.profitPercent || 0) >= 0 ? '▲ +' : '▼ '}${(bestAsset.profitPercent || 0).toFixed(2)}%)
+                </strong>
+               </div>`
+            : '';
 
         const modalHTML = `
             <div class="modal-header" style="border-bottom: 1px solid var(--border-color); padding: 1.25rem 1.5rem;">
@@ -190,20 +262,23 @@ class HomeScreen {
                     Selama Anda tidak membuka terminal bursa, pergerakan pasar simulasi terus berjalan dan portofolio Anda telah diperbarui.
                 </p>
 
-                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 0.75rem; margin-bottom: 1.25rem;">
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 0.75rem; margin-bottom: 1rem;">
                     <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: 0.85rem;">
                         <div style="font-size: 0.68rem; color: var(--text-muted); text-transform: uppercase; font-weight: 700;">Total Kekayaan</div>
-                        <div style="font-size: 1.1rem; font-weight: 800; color: var(--accent-primary); margin-top: 4px;">$ ${Number(netWorth).toLocaleString('id-ID')}</div>
+                        <div style="font-size: 1.1rem; font-weight: 800; color: var(--accent-primary); margin-top: 4px;">$ ${Number(netWorth).toLocaleString('en-US')}</div>
+                        ${deltaHTML}
                     </div>
                     <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: 0.85rem;">
                         <div style="font-size: 0.68rem; color: var(--text-muted); text-transform: uppercase; font-weight: 700;">Kas Likuid</div>
-                        <div style="font-size: 1.1rem; font-weight: 800; color: #ffffff; margin-top: 4px;">$ ${Number(balance).toLocaleString('id-ID')}</div>
+                        <div style="font-size: 1.1rem; font-weight: 800; color: #ffffff; margin-top: 4px;">$ ${Number(balance).toLocaleString('en-US')}</div>
                     </div>
                     <div style="background: rgba(255,255,255,0.03); border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: 0.85rem;">
                         <div style="font-size: 0.68rem; color: var(--text-muted); text-transform: uppercase; font-weight: 700;">Instrumen Aktif</div>
                         <div style="font-size: 1.1rem; font-weight: 800; color: #ffffff; margin-top: 4px;">${totalAssets} Aset</div>
                     </div>
                 </div>
+
+                ${bestAssetHTML}
 
                 <div style="background: var(--bg-surface-hover); border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: 0.85rem 1rem;">
                     <div style="display:flex; justify-content: space-between; align-items: center;">
@@ -1214,11 +1289,13 @@ class HomeScreen {
             gameState.set('unlockedMilestones', Array.from(unlockedSet));
         }
 
+        let claimableCount = 0;
         el.innerHTML = milestones.map(m => {
             const reward = Math.round(m.target * 0.75);
             const isClaimed = claimedSet.has(m.id);
             const done = isClaimed || unlockedSet.has(m.id) || currentWealth >= m.target;
             const canClaim = done && !isClaimed;
+            if (canClaim) claimableCount++;
             const progress = done ? 100 : Math.min(100, (currentWealth / m.target) * 100);
 
             let rightActionHTML = '';
@@ -1296,6 +1373,20 @@ class HomeScreen {
                 </div>
             `;
         }).join('');
+
+        const readyBadge = document.getElementById('milestone-claimable-badge');
+        const mobileDot = document.getElementById('mobile-milestone-dot');
+        if (readyBadge) {
+            if (claimableCount > 0) {
+                readyBadge.textContent = `${claimableCount} Siap Klaim`;
+                readyBadge.style.display = 'inline-flex';
+            } else {
+                readyBadge.style.display = 'none';
+            }
+        }
+        if (mobileDot) {
+            mobileDot.style.display = claimableCount > 0 ? 'inline-block' : 'none';
+        }
 
         // Resilient Event Delegation on container to prevent click loss during re-renders
         if (!el._hasMilestoneClickDelegate) {
@@ -1390,7 +1481,7 @@ class HomeScreen {
             const isCollapsed = appShell.classList.toggle('sidebar-collapsed');
             localStorage.setItem('auraAssets_sidebarCollapsed', isCollapsed ? 'true' : 'false');
             setTimeout(() => {
-                if (this.dashboardChart) this.dashboardChart.resize();
+                this.dashboardChart?.resize?.();
                 window.dispatchEvent(new Event('resize'));
             }, 260);
         };
@@ -2202,61 +2293,110 @@ class HomeScreen {
         });
     }
 
-    loadECharts() {
-        if (window.echarts) return Promise.resolve(window.echarts);
-        if (window._echartsLoadingPromise) return window._echartsLoadingPromise;
-
-        window._echartsLoadingPromise = new Promise((resolve) => {
-            const script = document.createElement('script');
-            script.src = 'https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js';
-            script.onload = () => {
-                window._echartsLoadingPromise = null;
-                resolve(window.echarts);
-            };
-            script.onerror = () => {
-                console.error("Failed to load ECharts");
-                window._echartsLoadingPromise = null;
-                resolve(null);
-            };
-            document.head.appendChild(script);
-        });
-
-        return window._echartsLoadingPromise;
-    }
-
     initDashboardChart() {
         const chartDom = document.getElementById('balance-sparkline');
         if (!chartDom) return;
+        this.dashboardChart = {
+            resize: () => {}
+        };
+        this.bindTimeframeButtons();
+        this.updateDashboardChart();
+    }
 
-        this.loadECharts().then(echarts => {
-            if (!echarts) return;
-            
-            if (this.dashboardChart) {
-                this.updateDashboardChart();
-                return;
-            }
+    renderSparklineSVG(container, labels, values, lineColor, areaTopColor, tooltipTitle) {
+        if (!container) return;
+        const pts = (values || []).map(v => Number(v) || 0);
+        if (pts.length === 0) {
+            container.innerHTML = '';
+            return;
+        }
+        const safeVals = pts.length === 1 ? [pts[0], pts[0]] : pts;
+        const safeLabels = labels && labels.length === pts.length
+            ? (pts.length === 1 ? [labels[0], labels[0]] : labels)
+            : safeVals.map((_, idx) => `#${idx + 1}`);
 
-            this.dashboardChart = echarts.init(chartDom, 'dark');
-            this.updateDashboardChart();
-            this.bindTimeframeButtons();
+        const width = 600;
+        const height = 115;
+        const padTop = 10;
+        const padBottom = 6;
+        const minVal = Math.min(...safeVals);
+        const maxVal = Math.max(...safeVals);
+        const spread = Math.max(maxVal - minVal, maxVal * 0.005, 10);
+        const yMin = Math.max(0, minVal - spread * 0.18);
+        const yMax = maxVal + spread * 0.18;
+        const yRange = Math.max(yMax - yMin, 1);
 
-            const resizeHandler = () => {
-                if (this.dashboardChart && chartDom.clientWidth > 0) {
-                    this.dashboardChart.resize();
-                }
-            };
-            window.addEventListener('resize', resizeHandler);
-            chartDom.resizeHandler = resizeHandler;
+        const coords = safeVals.map((val, i) => {
+            const x = safeVals.length > 1 ? (i / (safeVals.length - 1)) * width : width;
+            const normY = (val - yMin) / yRange;
+            const y = padTop + (1 - normY) * (height - padTop - padBottom);
+            return { x: +x.toFixed(2), y: +y.toFixed(2), val, label: safeLabels[i] };
+        });
 
-            if (typeof ResizeObserver !== 'undefined') {
-                this._chartResizeObserver = new ResizeObserver(() => {
-                    if (this.dashboardChart && chartDom.clientWidth > 0 && chartDom.clientHeight > 0) {
-                        this.dashboardChart.resize();
-                    }
-                });
-                this._chartResizeObserver.observe(chartDom);
+        const linePath = coords.map((p, idx) => `${idx === 0 ? 'M' : 'L'}${p.x},${p.y}`).join(' ');
+        const areaPath = `${linePath} L${width},${height} L0,${height} Z`;
+        const lastPt = coords[coords.length - 1];
+        const gradId = 'auraSparkGrad';
+
+        container.innerHTML = `
+            <div class="sparkline-svg-wrap" style="position:relative;width:100%;height:100%;touch-action:pan-y;user-select:none;">
+                <svg viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" style="width:100%;height:100%;display:block;overflow:visible;">
+                    <defs>
+                        <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stop-color="${areaTopColor}" />
+                            <stop offset="100%" stop-color="rgba(16, 185, 129, 0)" />
+                        </linearGradient>
+                    </defs>
+                    <path d="${areaPath}" fill="url(#${gradId})" />
+                    <path d="${linePath}" fill="none" stroke="${lineColor}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke" />
+                    <line id="sparkline-crosshair" x1="0" y1="0" x2="0" y2="${height}" stroke="rgba(255,255,255,0.22)" stroke-width="1" stroke-dasharray="3 3" style="display:none;" vector-effect="non-scaling-stroke" />
+                    <circle id="sparkline-active-dot" cx="${lastPt.x}" cy="${lastPt.y}" r="4" fill="${lineColor}" stroke="#09090b" stroke-width="1.5" />
+                </svg>
+                <div id="sparkline-tooltip" class="sparkline-tooltip" style="display:none;"></div>
+            </div>
+        `;
+
+        const wrap = container.querySelector('.sparkline-svg-wrap');
+        const crosshair = container.querySelector('#sparkline-crosshair');
+        const activeDot = container.querySelector('#sparkline-active-dot');
+        const tooltip = container.querySelector('#sparkline-tooltip');
+
+        if (!wrap || !crosshair || !activeDot || !tooltip) return;
+
+        const updateScrub = (clientX) => {
+            const rect = wrap.getBoundingClientRect();
+            if (!rect.width) return;
+            const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+            const idx = Math.round(ratio * (coords.length - 1));
+            const pt = coords[idx];
+            if (!pt) return;
+
+            crosshair.setAttribute('x1', pt.x);
+            crosshair.setAttribute('x2', pt.x);
+            crosshair.style.display = 'block';
+            activeDot.setAttribute('cx', pt.x);
+            activeDot.setAttribute('cy', pt.y);
+
+            const displayVal = `$ ${new Intl.NumberFormat('en-US').format(Math.round(pt.val))}`;
+            tooltip.innerHTML = `<span class="sparkline-tooltip-label">${escapeHtml(tooltipTitle)}: ${escapeHtml(String(pt.label))}</span><strong style="color:${lineColor};">${displayVal}</strong>`;
+            tooltip.style.display = 'inline-flex';
+        };
+
+        const resetScrub = () => {
+            crosshair.style.display = 'none';
+            activeDot.setAttribute('cx', lastPt.x);
+            activeDot.setAttribute('cy', lastPt.y);
+            tooltip.style.display = 'none';
+        };
+
+        wrap.addEventListener('pointerdown', (e) => updateScrub(e.clientX));
+        wrap.addEventListener('pointermove', (e) => {
+            if (e.pointerType === 'mouse' || e.buttons > 0) {
+                updateScrub(e.clientX);
             }
         });
+        wrap.addEventListener('pointerleave', resetScrub);
+        wrap.addEventListener('pointercancel', resetScrub);
     }
 
     bindTimeframeButtons() {
@@ -2375,101 +2515,10 @@ class HomeScreen {
             changePeriod.textContent = periodLabels[timeframe] || 'kinerja periode ini';
         }
 
-        // Calculate padded min/max so the smooth curve never clips at top or bottom
-        const minVal = bankAtEnds.length ? Math.min(...bankAtEnds) : 0;
-        const maxVal = bankAtEnds.length ? Math.max(...bankAtEnds) : 100;
-        const spread = Math.max(maxVal - minVal, maxVal * 0.005, 10);
-        const yMin = Math.max(0, minVal - spread * 0.18);
-        const yMax = maxVal + spread * 0.18;
-
-        const option = {
-            backgroundColor: 'transparent',
-            tooltip: {
-                show: true,
-                trigger: 'axis',
-                backgroundColor: 'rgba(24, 24, 27, 0.95)',
-                borderColor: 'rgba(255, 255, 255, 0.15)',
-                borderWidth: 1,
-                padding: [6, 10],
-                textStyle: {
-                    color: '#f4f4f5',
-                    fontSize: 11
-                },
-                axisPointer: {
-                    type: 'line',
-                    lineStyle: {
-                        color: 'rgba(255, 255, 255, 0.2)'
-                    }
-                },
-                formatter(params) {
-                    const item = params[0];
-                    const displayVal = `$ ${new Intl.NumberFormat('en-US').format(Math.round(item.value))}`;
-                    return `
-                        <div style="font-size: 11px;">
-                            <div style="color: #a1a1aa; margin-bottom: 2px;">${tooltipTitle}: ${item.axisValue}</div>
-                            <div style="color: ${lineColor}; font-weight: 700;">${displayVal}</div>
-                        </div>
-                    `;
-                }
-            },
-            grid: {
-                left: 0,
-                right: 0,
-                top: 8,
-                bottom: 4,
-                containLabel: false
-            },
-            xAxis: {
-                type: 'category',
-                data: labels,
-                show: false,
-                boundaryGap: false
-            },
-            yAxis: {
-                type: 'value',
-                show: false,
-                min: yMin,
-                max: yMax
-            },
-            series: [
-                {
-                    name: 'Kekayaan Bersih',
-                    type: 'line',
-                    smooth: 0.35,
-                    showSymbol: false,
-                    symbol: 'circle',
-                    symbolSize: 6,
-                    lineStyle: {
-                        width: 2.5,
-                        color: lineColor
-                    },
-                    itemStyle: {
-                        color: lineColor
-                    },
-                    areaStyle: {
-                        color: {
-                            type: 'linear',
-                            x: 0,
-                            y: 0,
-                            x2: 0,
-                            y2: 1,
-                            colorStops: [
-                                { offset: 0, color: areaTopColor },
-                                { offset: 1, color: 'rgba(16, 185, 129, 0.0)' }
-                            ],
-                            global: false
-                        }
-                    },
-                    data: bankAtEnds
-                }
-            ]
-        };
-
-        this.dashboardChart.setOption(option);
-        // Force a resize calculation to adapt to flex/grid container dimensions
-        setTimeout(() => {
-            if (this.dashboardChart) this.dashboardChart.resize();
-        }, 50);
+        const chartDom = document.getElementById('balance-sparkline');
+        if (chartDom) {
+            this.renderSparklineSVG(chartDom, labels, bankAtEnds, lineColor, areaTopColor, tooltipTitle);
+        }
     }
 }
 

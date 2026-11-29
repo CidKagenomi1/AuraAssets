@@ -19,6 +19,7 @@ import bankSystem from './finance/BankSystem.js';
 import savingsManager from './finance/SavingsManager.js';
 import passiveIncomeManager from './trading/PassiveIncomeManager.js';
 import transferManager from './finance/TransferManager.js';
+import priceAlertManager from './trading/PriceAlertManager.js';
 
 // UI
 import ui from './ui/UIManager.js';
@@ -360,6 +361,7 @@ class BusinessTycoonGame {
         // Market updates — Continuous micro-tick price engine (AuraEconomy Serverless)
         stockMarket.startUpdates(5000);
         cryptoMarket.startUpdates(3500);
+        priceAlertManager.init();
 
         // Daily economy fluctuation, breaking news events & Donasi/Luck tick
         timeManager.onDay(() => {
@@ -449,5 +451,11 @@ class BusinessTycoonGame {
 
 const game = new BusinessTycoonGame();
 game.init();
+
+if (typeof window !== 'undefined' && import.meta.env?.PROD && 'serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/sw.js').catch(() => {});
+    });
+}
 
 export default game;

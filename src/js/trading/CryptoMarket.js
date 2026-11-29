@@ -850,7 +850,7 @@ class CryptoMarket {
     }
 
     formatPrice(price) {
-        if (price >= 1000) return '$ ' + new Intl.NumberFormat('id-ID').format(Math.round(price));
+        if (price >= 1000) return '$ ' + new Intl.NumberFormat('en-US').format(Math.round(price));
         if (price >= 1) return '$ ' + price.toFixed(2);
         return '$ ' + price.toFixed(6);
     }
@@ -858,7 +858,10 @@ class CryptoMarket {
     startUpdates(intervalMs = 3000) {
         if (this.updateInterval) return;
         this.loadPendingOrders();
-        this.updateInterval = setInterval(() => this.updatePrices(), intervalMs);
+        this.updateInterval = setInterval(() => {
+            if (typeof document !== 'undefined' && document.hidden) return;
+            this.updatePrices();
+        }, intervalMs);
         this.updatePrices();
     }
 

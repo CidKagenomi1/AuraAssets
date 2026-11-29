@@ -949,7 +949,10 @@ class StockMarket {
     startUpdates(intervalMs = 5000) {
         if (this.updateInterval) return;
         this.loadPendingOrders();
-        this.updateInterval = setInterval(() => this.updatePrices(), intervalMs);
+        this.updateInterval = setInterval(() => {
+            if (typeof document !== 'undefined' && document.hidden) return;
+            this.updatePrices();
+        }, intervalMs);
         this.updatePrices();
     }
 

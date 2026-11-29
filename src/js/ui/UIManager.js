@@ -721,7 +721,7 @@ class UIManager {
     }
 
     formatNumber(num) {
-        return new Intl.NumberFormat('id-ID').format(num);
+        return new Intl.NumberFormat('en-US').format(num);
     }
 
     /**

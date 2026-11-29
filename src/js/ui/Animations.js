@@ -6,6 +6,10 @@
 
 const DEFAULT_EASING = 'cubic-bezier(0.4, 0, 0.2, 1)';
 
+function prefersReducedMotion() {
+    return typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+}
+
 /**
  * Count up/down a numeric value in an element
  * @param {HTMLElement} el - Target element
@@ -16,6 +20,10 @@ const DEFAULT_EASING = 'cubic-bezier(0.4, 0, 0.2, 1)';
  */
 export function countUp(el, from, to, duration = 600, formatter = null) {
     if (!el) return;
+    if (prefersReducedMotion()) {
+        el.textContent = formatter ? formatter(Math.round(to)) : Math.round(to).toLocaleString('en-US');
+        return;
+    }
     const startTime = performance.now();
     const diff = to - from;
 
@@ -25,7 +33,7 @@ export function countUp(el, from, to, duration = 600, formatter = null) {
         // Ease out cubic
         const eased = 1 - Math.pow(1 - progress, 3);
         const current = Math.round(from + diff * eased);
-        el.textContent = formatter ? formatter(current) : current.toLocaleString('id-ID');
+        el.textContent = formatter ? formatter(current) : current.toLocaleString('en-US');
         if (progress < 1) requestAnimationFrame(tick);
     }
     requestAnimationFrame(tick);
@@ -37,7 +45,7 @@ export function countUp(el, from, to, duration = 600, formatter = null) {
  * @param {string} color - Optional highlight color
  */
 export function pulseElement(el, color = null) {
-    if (!el) return;
+    if (!el || prefersReducedMotion()) return;
     const keyframes = color
         ? [
             { transform: 'scale(1)', backgroundColor: 'transparent' },
@@ -60,6 +68,10 @@ export function pulseElement(el, color = null) {
  */
 export function fadeIn(el, duration = 250) {
     if (!el) return;
+    if (prefersReducedMotion()) {
+        el.style.opacity = '1';
+        return;
+    }
     el.animate(
         [{ opacity: '0' }, { opacity: '1' }],
         { duration, easing: DEFAULT_EASING, fill: 'forwards' }
@@ -73,6 +85,10 @@ export function fadeIn(el, duration = 250) {
  */
 export function fadeOut(el, duration = 200) {
     if (!el) return;
+    if (prefersReducedMotion()) {
+        el.style.opacity = '0';
+        return Promise.resolve();
+    }
     return el.animate(
         [{ opacity: '1' }, { opacity: '0' }],
         { duration, easing: DEFAULT_EASING, fill: 'forwards' }
@@ -85,7 +101,7 @@ export function fadeOut(el, duration = 200) {
  * @param {number} duration
  */
 export function slideInFromRight(el, duration = 280) {
-    if (!el) return;
+    if (!el || prefersReducedMotion()) return;
     el.animate(
         [
             { transform: 'translateX(32px)', opacity: '0' },
@@ -101,7 +117,7 @@ export function slideInFromRight(el, duration = 280) {
  * @param {number} duration
  */
 export function slideInFromLeft(el, duration = 280) {
-    if (!el) return;
+    if (!el || prefersReducedMotion()) return;
     el.animate(
         [
             { transform: 'translateX(-32px)', opacity: '0' },
@@ -117,7 +133,7 @@ export function slideInFromLeft(el, duration = 280) {
  * @param {number} delay - Stagger delay in ms
  */
 export function fadeUp(el, delay = 0) {
-    if (!el) return;
+    if (!el || prefersReducedMotion()) return;
     el.animate(
         [
             { transform: 'translateY(16px)', opacity: '0' },
@@ -128,12 +144,14 @@ export function fadeUp(el, delay = 0) {
 }
 
 /**
- * Stagger fade-up for a list of elements
+ * Stagger fade-up for a list of elements (capped to avoid long animation queues on mobile)
  * @param {NodeList|Array} elements
  * @param {number} staggerMs - Delay between each item
+ * @param {number} maxItems - Maximum number of items to animate
  */
-export function staggerFadeUp(elements, staggerMs = 60) {
-    elements.forEach((el, i) => fadeUp(el, i * staggerMs));
+export function staggerFadeUp(elements, staggerMs = 60, maxItems = 14) {
+    if (prefersReducedMotion()) return;
+    Array.from(elements).slice(0, maxItems).forEach((el, i) => fadeUp(el, i * staggerMs));
 }
 
 /**
@@ -154,6 +172,10 @@ export function swipeTransition(fromEl, toEl, direction = 'right', onComplete = 
     if (toEl) {
         toEl.style.display = '';
         toEl.classList.add('active');
+        if (prefersReducedMotion()) {
+            if (typeof onComplete === 'function') onComplete();
+            return;
+        }
         const anim = toEl.animate(
             [
                 { transform: `translateX(${inX})`, opacity: '0' },
@@ -186,7 +208,7 @@ export function shimmer(el) {
  * @param {string} color - Text color
  */
 export function createFloatingText(el, text, color = '#10b981') {
-    if (!el) return;
+    if (!el || prefersReducedMotion()) return;
     const rect = el.getBoundingClientRect();
     const floating = document.createElement('div');
     floating.textContent = text;
