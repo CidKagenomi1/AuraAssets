@@ -10,7 +10,29 @@ import ui from '../UIManager.js';
 import { Icons } from '../Icons.js';
 import { supabase } from '../../core/SupabaseClient.js';
 
+const SettingsIcons = {
+    save: (size = 15) => Icons.svg('<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/>', size, 'currentColor', 2.2),
+    edit: (size = 14) => Icons.svg('<path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>', size, 'currentColor', 2.2),
+    key: (size = 14) => Icons.svg('<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/>', size, 'currentColor', 2),
+    compass: (size = 16) => Icons.svg('<circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>', size, 'currentColor', 2),
+    upload: (size = 15) => Icons.svg('<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>', size, 'currentColor', 2.2),
+    logout: (size = 15) => Icons.svg('<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>', size, 'currentColor', 2.2),
+    trash: (size = 15) => Icons.svg('<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>', size, 'currentColor', 2.2),
+    volumeOn: (size = 16) => Icons.svg('<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>', size, 'currentColor', 2)
+};
+
 class SettingsPage {
+    renderSwitch(id, checked) {
+        return `
+            <label class="settings-switch">
+                <input type="checkbox" id="${id}" ${checked ? 'checked' : ''}>
+                <span class="settings-switch-slider">
+                    <span class="settings-switch-knob"></span>
+                </span>
+            </label>
+        `;
+    }
+
     render(containerEl) {
         if (!containerEl) return;
 
@@ -32,277 +54,166 @@ class SettingsPage {
         const roleCardsHTML = allRoles.map(r => {
             const isActive = role?.id === r.id;
             return `
-                <div class="settings-role-card ${isActive ? 'active' : ''}" data-role="${r.id}" style="
-                    background: ${isActive ? `${r.color}15` : 'rgba(255,255,255,0.02)'};
-                    border: 1.5px solid ${isActive ? r.color : 'rgba(255,255,255,0.07)'};
-                    border-radius: var(--radius-lg);
-                    padding: 1.15rem;
-                    cursor: pointer;
-                    transition: all 0.25s ease;
-                    display: flex;
-                    flex-direction: column;
-                    justify-content: space-between;
-                    position: relative;
-                ">
+                <div class="settings-role-card ${isActive ? 'active' : ''}" data-role="${r.id}" style="--role-accent: ${r.color};">
                     ${isActive ? `
-                        <div style="position: absolute; top: 12px; right: 12px; font-size: 0.7rem; font-weight: 800; color: ${r.color}; background: ${r.color}22; padding: 2px 8px; border-radius: 20px; border: 1px solid ${r.color}55;">
-                            ✓ AKTIF
+                        <div class="settings-role-badge">
+                            ${Icons.checkCircle(12, r.color)} AKTIF
                         </div>
                     ` : ''}
-                    <div>
-                        <div style="display: flex; align-items: center; gap: 0.65rem; margin-bottom: 0.5rem;">
-                            <span style="font-size: 1.5rem;">${r.icon}</span>
+                    <div class="settings-role-body">
+                        <div class="settings-role-head">
+                            <span class="settings-role-icon">${r.icon}</span>
                             <div>
-                                <div style="font-weight: 800; font-size: 0.95rem; color: #fff;">${r.label}</div>
-                                <div style="font-size: 0.7rem; font-weight: 700; color: ${r.color}; text-transform: uppercase; letter-spacing: 0.05em;">
+                                <div class="settings-role-title">${r.label}</div>
+                                <div class="settings-role-capital" style="color: ${r.color};">
                                     Modal Awal: $ ${r.minStartingBalance.toLocaleString()} – $ ${r.maxStartingBalance.toLocaleString()}
                                 </div>
                             </div>
                         </div>
-                        <p style="font-size: 0.78rem; color: var(--text-muted); line-height: 1.45; margin-bottom: 0.75rem;">
-                            ${r.desc}
-                        </p>
+                        <p class="settings-role-desc">${r.desc}</p>
                     </div>
-                    <div style="font-size: 0.72rem; color: var(--text-dim); background: rgba(0,0,0,0.25); padding: 6px 10px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.04);">
-                        🧭 <strong style="color: #fff;">Strategi:</strong> ${r.strategy}
+                    <div class="settings-role-strategy">
+                        <span class="settings-role-strategy-icon">${SettingsIcons.compass(13)}</span>
+                        <span><strong>Strategi:</strong> ${r.strategy}</span>
                     </div>
                 </div>
             `;
         }).join('');
 
         containerEl.innerHTML = `
-            <div class="settings-page-wrapper" style="display: flex; flex-direction: column; gap: 1.5rem; max-width: 1060px; margin: 0 auto; width: 100%;">
+            <div class="settings-page-wrapper">
                 
                 <!-- Page Top Navigation Header -->
-                <div class="settings-page-header" style="
-                    display: flex;
-                    align-items: center;
-                    justify-content: space-between;
-                    flex-wrap: wrap;
-                    gap: 1rem;
-                    padding-bottom: 1rem;
-                    border-bottom: 1px solid var(--border-color);
-                ">
-                    <div style="display: flex; align-items: center; gap: 0.85rem;">
-                        <button id="btn-settings-back" class="btn btn-secondary" style="
-                            padding: 8px 14px;
-                            font-size: 0.8rem;
-                            font-weight: 700;
-                            display: inline-flex;
-                            align-items: center;
-                            gap: 6px;
-                            border-radius: var(--radius-md);
-                        ">
-                            ${Icons.arrowLeft(16, 'currentColor')} Kembali ke Beranda
+                <header class="settings-page-header">
+                    <div class="settings-header-left">
+                        <button id="btn-settings-back" class="btn btn-secondary settings-back-btn">
+                            ${Icons.arrowLeft(16, 'currentColor')}
+                            <span>Beranda</span>
                         </button>
-                        <div>
-                            <h1 style="font-size: 1.4rem; font-weight: 900; color: #fff; margin: 0; line-height: 1.2;">
-                                ⚙️ Pengaturan Terminal & Akun
+                        <div class="settings-title-block">
+                            <h1 class="settings-page-title">
+                                <span class="settings-title-icon">${Icons.settings(20, 'var(--accent-primary)')}</span>
+                                Pengaturan Terminal &amp; Akun
                             </h1>
-                            <p style="font-size: 0.78rem; color: var(--text-muted); margin: 3px 0 0 0;">
-                                Konfigurasi identitas akun, preferensi visual, grafik pasar, audio, dan cadangan data.
+                            <p class="settings-page-subtitle">
+                                Kelola identitas akun, profil risiko investor, preferensi grafik, audio, dan cadangan data.
                             </p>
                         </div>
                     </div>
-                    <div style="display: flex; align-items: center; gap: 0.5rem;">
-                        <button id="btn-settings-save" class="btn btn-primary" style="
-                            font-weight: 800;
-                            font-size: 0.82rem;
-                            letter-spacing: 0.04em;
-                            padding: 8px 18px;
-                            display: inline-flex;
-                            align-items: center;
-                            gap: 6px;
-                            box-shadow: 0 4px 14px rgba(16, 185, 129, 0.3);
-                        ">
-                            💾 SIMPAN PROGRES
+                    <div class="settings-header-actions">
+                        <button id="btn-settings-save" class="btn btn-primary settings-save-btn">
+                            ${SettingsIcons.save(15)}
+                            <span>SIMPAN PROGRES</span>
                         </button>
                     </div>
-                </div>
+                </header>
 
                 <!-- Section 1: Hero Akun & Profil Terpadu -->
-                <div class="card settings-hero-card" style="
-                    background: linear-gradient(135deg, rgba(30, 41, 59, 0.6) 0%, rgba(15, 23, 42, 0.9) 100%);
-                    border: 1px solid rgba(255,255,255,0.08);
-                    border-radius: var(--radius-lg);
-                    padding: 1.35rem 1.5rem;
-                    display: grid;
-                    grid-template-columns: auto 1fr auto;
-                    align-items: center;
-                    gap: 1.5rem;
-                ">
-                    <div style="position: relative;">
-                        <div id="settings-avatar-display" style="
-                            width: 76px; height: 76px; border-radius: 22px;
-                            background: rgba(255,255,255,0.05);
-                            border: 2px solid rgba(255,255,255,0.15);
-                            display: flex; align-items: center; justify-content: center;
-                            font-size: 2.8rem;
-                            box-shadow: 0 8px 24px rgba(0,0,0,0.35);
-                            cursor: pointer;
-                            transition: transform 0.2s ease;
-                        " title="Klik untuk ganti avatar">${currentAvatar}</div>
-                        <button id="btn-quick-avatar" style="
-                            position: absolute; bottom: -4px; right: -4px;
-                            background: var(--accent-primary); border: 2px solid #0f172a;
-                            width: 26px; height: 26px; border-radius: 50%;
-                            display: flex; align-items: center; justify-content: center;
-                            font-size: 0.75rem; cursor: pointer; color: #fff;
-                        " title="Ganti Avatar">✏️</button>
+                <section class="settings-hero-card">
+                    <div class="settings-avatar-wrap">
+                        <div id="settings-avatar-display" class="settings-avatar-display" title="Klik untuk ganti avatar">${currentAvatar}</div>
+                        <button type="button" id="btn-quick-avatar" class="settings-avatar-edit-btn" title="Ganti Avatar" aria-label="Ganti Avatar">
+                            ${SettingsIcons.edit(12)}
+                        </button>
                     </div>
 
-                    <div style="min-width: 0;">
-                        <div style="display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; margin-bottom: 0.35rem;">
-                            <span style="font-size: 1.28rem; font-weight: 900; color: #fff;">${gameState.currentUser || 'Tamu'}</span>
-                            <span style="font-size: 0.7rem; font-weight: 800; color: #10b981; background: rgba(16,185,129,0.15); border: 1px solid rgba(16,185,129,0.3); padding: 2px 8px; border-radius: 12px;">
-                                AKUN TERVERIFIKASI
+                    <div class="settings-identity-col">
+                        <div class="settings-identity-row">
+                            <span class="settings-username">${gameState.currentUser || 'Tamu'}</span>
+                            <span class="settings-status-pill is-verified">
+                                ${Icons.checkCircle(11, '#10b981')} Terverifikasi
                             </span>
-                            <span style="font-size: 0.7rem; font-weight: 800; color: #6366f1; background: rgba(99,102,241,0.15); border: 1px solid rgba(99,102,241,0.3); padding: 2px 8px; border-radius: 12px;">
-                                CLOUD DATABASE READY
+                            <span class="settings-status-pill is-cloud">
+                                ${Icons.globe(11, '#818cf8')} Cloud Sync Ready
                             </span>
                         </div>
-                        <div style="font-size: 0.82rem; color: var(--accent-primary); font-weight: 700; margin-bottom: 0.3rem; display: flex; align-items: center; gap: 0.4rem;">
-                            <span>${role?.icon || '💼'}</span> Profil Risiko: <strong>${role?.label || 'Investor Pasif'}</strong>
+                        <div class="settings-active-role-line">
+                            <span>${role?.icon || '💼'}</span>
+                            <span>Profil Risiko:</span>
+                            <strong>${role?.label || 'Investor Pasif'}</strong>
                         </div>
-                        <div style="font-size: 0.72rem; color: var(--text-dim); display: flex; align-items: center; gap: 0.8rem; flex-wrap: wrap;">
-                            <span>🌐 Sinkronisasi: <strong>Supabase Authoritative DB</strong></span>
-                            <span>📦 Penyimpanan: <strong>Local & Cloud Sync</strong></span>
+                        <div class="settings-sync-meta">
+                            <span>${Icons.globe(12, 'var(--text-muted)')} Sinkronisasi: <strong>Supabase Authoritative DB</strong></span>
+                            <span>${Icons.box(12, 'var(--text-muted)')} Penyimpanan: <strong>Local &amp; Cloud Sync</strong></span>
                         </div>
                     </div>
 
-                    <div class="settings-account-actions" style="display: flex; flex-direction: column; gap: 0.45rem;">
-                        <button class="btn btn-secondary btn-sm" id="btn-change-avatar" style="font-size: 0.75rem; font-weight: 700; padding: 6px 12px; justify-content: flex-start;">
-                            🖼️ Ganti Avatar
+                    <div class="settings-account-actions">
+                        <button type="button" class="btn btn-secondary btn-sm settings-action-btn" id="btn-change-avatar">
+                            ${Icons.camera(14)} <span>Ganti Avatar</span>
                         </button>
-                        <button class="btn btn-secondary btn-sm" id="btn-change-username" style="font-size: 0.75rem; font-weight: 700; padding: 6px 12px; justify-content: flex-start;">
-                            ✏️ Ganti Nama Akun
+                        <button type="button" class="btn btn-secondary btn-sm settings-action-btn" id="btn-change-username">
+                            ${SettingsIcons.edit(14)} <span>Ganti Nama Akun</span>
                         </button>
-                        <button class="btn btn-secondary btn-sm" id="btn-change-password" style="font-size: 0.75rem; font-weight: 700; padding: 6px 12px; justify-content: flex-start;">
-                            🔑 Ganti Sandi Akun
+                        <button type="button" class="btn btn-secondary btn-sm settings-action-btn" id="btn-change-password">
+                            ${SettingsIcons.key(14)} <span>Ganti Sandi Akun</span>
                         </button>
                     </div>
-                </div>
+                </section>
 
-                <!-- Section 2: Profil Risiko Investor (4 Profil Standar) -->
-                <div class="card" style="
-                    background: var(--bg-surface);
-                    border: 1px solid var(--border-color);
-                    border-radius: var(--radius-lg);
-                    padding: 1.35rem 1.5rem;
-                ">
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem; flex-wrap: wrap; gap: 0.5rem;">
-                        <div>
-                            <h2 style="font-size: 1rem; font-weight: 800; color: #fff; margin: 0; display: flex; align-items: center; gap: 0.4rem;">
-                                <span>🧭</span> Profil Risiko & Karakteristik Investor
-                            </h2>
-                            <p style="font-size: 0.75rem; color: var(--text-muted); margin: 2px 0 0 0;">
-                                Profil saat ini: <strong style="color: ${role.color};">${role.icon} ${role.label}</strong>. Klik kartu untuk berganti profil risiko secara instan.
-                            </p>
+                <!-- Section 2: Profil Risiko Investor -->
+                <section class="settings-section-card">
+                    <div class="settings-section-head">
+                        <div class="settings-section-title-wrap">
+                            <div class="settings-section-icon">${SettingsIcons.compass(18)}</div>
+                            <div>
+                                <h2 class="settings-section-title">Profil Risiko &amp; Karakteristik Investor</h2>
+                                <p class="settings-section-desc">
+                                    Profil aktif: <strong style="color: ${role.color};">${role.icon} ${role.label}</strong> &mdash; klik kartu untuk berganti profil secara instan.
+                                </p>
+                            </div>
                         </div>
-                        <button id="btn-retake-assessment" class="btn btn-secondary btn-sm" style="
-                            font-size: 0.75rem;
-                            font-weight: 800;
-                            padding: 6px 12px;
-                            border: 1px solid var(--accent-primary);
-                            color: var(--accent-primary);
-                        ">
-                            ↺ Ulangi Kuesioner Asesmen
+                        <button type="button" id="btn-retake-assessment" class="btn btn-secondary btn-sm settings-retake-btn">
+                            ${Icons.refresh(13)} <span>Ulangi Asesmen</span>
                         </button>
                     </div>
 
-                    <div class="settings-role-grid" style="
-                        display: grid;
-                        grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-                        gap: 0.85rem;
-                    ">
+                    <div class="settings-role-grid">
                         ${roleCardsHTML}
                     </div>
-                </div>
+                </section>
 
                 <!-- Section 3: Preferensi Tampilan, Privasi & Grafik -->
-                <div class="card" style="
-                    background: var(--bg-surface);
-                    border: 1px solid var(--border-color);
-                    border-radius: var(--radius-lg);
-                    padding: 1.35rem 1.5rem;
-                ">
-                    <h2 style="font-size: 1rem; font-weight: 800; color: #fff; margin: 0 0 1rem 0; display: flex; align-items: center; gap: 0.4rem;">
-                        <span>📊</span> Preferensi Tampilan, Privasi & Grafik
-                    </h2>
-
-                    <div style="display: flex; flex-direction: column; gap: 1rem;">
-                        
-                        <!-- Toggle 1: Sembunyikan Saldo (Privacy Mode) -->
-                        <div style="
-                            display: flex;
-                            align-items: center;
-                            justify-content: space-between;
-                            padding: 0.85rem 1.1rem;
-                            background: rgba(255,255,255,0.02);
-                            border: 1px solid rgba(255,255,255,0.05);
-                            border-radius: var(--radius-md);
-                        ">
+                <section class="settings-section-card">
+                    <div class="settings-section-head is-compact">
+                        <div class="settings-section-title-wrap">
+                            <div class="settings-section-icon">${Icons.barChart(18)}</div>
                             <div>
-                                <strong style="font-size: 0.88rem; color: #fff; display: block; margin-bottom: 2px;">
-                                    Sembunyikan Nilai Saldo Kas (Privacy Mode)
-                                </strong>
-                                <span style="font-size: 0.72rem; color: var(--text-dim);">
-                                    Sensor angka saldo pada kartu kas utama (* * * * * * *) untuk keamanan privasi saat layar dilihat orang lain.
-                                </span>
+                                <h2 class="settings-section-title">Preferensi Tampilan, Privasi &amp; Grafik</h2>
+                                <p class="settings-section-desc">Atur privasi nominal saldo dan perilaku default grafik beranda.</p>
                             </div>
-                            <label class="switch" style="position:relative; display:inline-block; width:46px; height:24px; flex-shrink:0;">
-                                <input type="checkbox" id="settings-toggle-hide-balance" ${hideBalance ? 'checked' : ''} style="opacity:0; width:0; height:0;">
-                                <span class="slider" style="
-                                    position:absolute; cursor:pointer; inset:0;
-                                    background-color:${hideBalance ? '#10b981' : '#374151'};
-                                    border-radius:20px; transition:0.3s;
-                                    display:flex; align-items:center;
-                                ">
-                                    <span class="knob" style="
-                                        height:18px; width:18px; background-color:white;
-                                        border-radius:50%; transition:0.3s;
-                                        transform:translateX(${hideBalance ? '24px' : '4px'});
-                                        display:block;
-                                    "></span>
-                                </span>
-                            </label>
+                        </div>
+                    </div>
+
+                    <div class="settings-rows-list">
+                        <div class="settings-row">
+                            <div class="settings-row-info">
+                                <div class="settings-row-title">
+                                    ${Icons.eyeOff(15, 'var(--accent-primary)')}
+                                    <span>Sembunyikan Nilai Saldo Kas (Privacy Mode)</span>
+                                </div>
+                                <p class="settings-row-desc">
+                                    Sensor angka saldo pada kartu kas utama (* * * * * * *) untuk keamanan privasi saat layar dilihat orang lain.
+                                </p>
+                            </div>
+                            ${this.renderSwitch('settings-toggle-hide-balance', hideBalance)}
                         </div>
 
-                        <!-- Setting 2: Default Timeframe Grafik Saldo -->
-                        <div style="
-                            display: flex;
-                            align-items: center;
-                            justify-content: space-between;
-                            padding: 0.85rem 1.1rem;
-                            background: rgba(255,255,255,0.02);
-                            border: 1px solid rgba(255,255,255,0.05);
-                            border-radius: var(--radius-md);
-                            flex-wrap: wrap;
-                            gap: 0.75rem;
-                        ">
-                            <div>
-                                <strong style="font-size: 0.88rem; color: #fff; display: block; margin-bottom: 2px;">
-                                    Rentang Waktu Default Grafik Beranda (Timeframe)
-                                </strong>
-                                <span style="font-size: 0.72rem; color: var(--text-dim);">
+                        <div class="settings-row is-wrap">
+                            <div class="settings-row-info">
+                                <div class="settings-row-title">
+                                    ${Icons.chart(15, 'var(--accent-primary)')}
+                                    <span>Rentang Waktu Default Grafik Beranda</span>
+                                </div>
+                                <p class="settings-row-desc">
                                     Pilih rentang waktu yang langsung aktif saat membuka grafik kekayaan bersih di Beranda.
-                                </span>
+                                </p>
                             </div>
-                            <div style="display: flex; gap: 0.4rem;">
+                            <div class="settings-tf-group" role="group" aria-label="Pilih Rentang Waktu Default">
                                 ${['1d', '1w', '1m', 'ytd', '1y', 'all'].map(tf => {
                                     const isSel = (defaultTimeframe.toLowerCase() === tf);
                                     return `
-                                        <button class="btn-timeframe-opt ${isSel ? 'active' : ''}" data-tf="${tf}" style="
-                                            padding: 5px 10px;
-                                            font-size: 0.75rem;
-                                            font-weight: 800;
-                                            border-radius: 6px;
-                                            cursor: pointer;
-                                            background: ${isSel ? 'var(--accent-primary)' : 'rgba(255,255,255,0.05)'};
-                                            color: ${isSel ? '#fff' : 'var(--text-muted)'};
-                                            border: 1px solid ${isSel ? 'transparent' : 'rgba(255,255,255,0.1)'};
-                                            transition: all 0.2s;
-                                        ">
+                                        <button type="button" class="btn-timeframe-opt ${isSel ? 'active' : ''}" data-tf="${tf}">
                                             ${tf.toUpperCase()}
                                         </button>
                                     `;
@@ -310,215 +221,121 @@ class SettingsPage {
                             </div>
                         </div>
 
-                        <!-- Toggle 3: Animasi Grafik Halus -->
-                        <div style="
-                            display: flex;
-                            align-items: center;
-                            justify-content: space-between;
-                            padding: 0.85rem 1.1rem;
-                            background: rgba(255,255,255,0.02);
-                            border: 1px solid rgba(255,255,255,0.05);
-                            border-radius: var(--radius-md);
-                        ">
-                            <div>
-                                <strong style="font-size: 0.88rem; color: #fff; display: block; margin-bottom: 2px;">
-                                    Animasi Pergerakan Grafik & Tick Halus
-                                </strong>
-                                <span style="font-size: 0.72rem; color: var(--text-dim);">
+                        <div class="settings-row">
+                            <div class="settings-row-info">
+                                <div class="settings-row-title">
+                                    ${Icons.activity(15, 'var(--accent-primary)')}
+                                    <span>Animasi Pergerakan Grafik &amp; Tick Halus</span>
+                                </div>
+                                <p class="settings-row-desc">
                                     Aktifkan transisi kurva halus saat harga bergerak dan interval waktu berganti.
-                                </span>
+                                </p>
                             </div>
-                            <label class="switch" style="position:relative; display:inline-block; width:46px; height:24px; flex-shrink:0;">
-                                <input type="checkbox" id="settings-toggle-smooth-chart" ${smoothChart ? 'checked' : ''} style="opacity:0; width:0; height:0;">
-                                <span class="slider" style="
-                                    position:absolute; cursor:pointer; inset:0;
-                                    background-color:${smoothChart ? '#10b981' : '#374151'};
-                                    border-radius:20px; transition:0.3s;
-                                    display:flex; align-items:center;
-                                ">
-                                    <span class="knob" style="
-                                        height:18px; width:18px; background-color:white;
-                                        border-radius:50%; transition:0.3s;
-                                        transform:translateX(${smoothChart ? '24px' : '4px'});
-                                        display:block;
-                                    "></span>
-                                </span>
-                            </label>
+                            ${this.renderSwitch('settings-toggle-smooth-chart', smoothChart)}
                         </div>
-
                     </div>
-                </div>
+                </section>
 
                 <!-- Section 4: Preferensi Audio & Notifikasi -->
-                <div class="card" style="
-                    background: var(--bg-surface);
-                    border: 1px solid var(--border-color);
-                    border-radius: var(--radius-lg);
-                    padding: 1.35rem 1.5rem;
-                ">
-                    <h2 style="font-size: 1rem; font-weight: 800; color: #fff; margin: 0 0 1rem 0; display: flex; align-items: center; gap: 0.4rem;">
-                        <span>🔔</span> Preferensi Audio & Notifikasi
-                    </h2>
-
-                    <div style="display: flex; flex-direction: column; gap: 1rem;">
-                        
-                        <!-- Toggle 1: Efek Suara SFX -->
-                        <div style="
-                            display: flex;
-                            align-items: center;
-                            justify-content: space-between;
-                            padding: 0.85rem 1.1rem;
-                            background: rgba(255,255,255,0.02);
-                            border: 1px solid rgba(255,255,255,0.05);
-                            border-radius: var(--radius-md);
-                        ">
+                <section class="settings-section-card">
+                    <div class="settings-section-head is-compact">
+                        <div class="settings-section-title-wrap">
+                            <div class="settings-section-icon">${Icons.bell(18)}</div>
                             <div>
-                                <strong style="font-size: 0.88rem; color: #fff; display: block; margin-bottom: 2px;">
-                                    Efek Suara Antarmuka & Trading (Audio SFX)
-                                </strong>
-                                <span style="font-size: 0.72rem; color: var(--text-dim);">
-                                    Bunyikan efek audio synthesizer sintetis saat navigasi, transaksi order, dan notifikasi.
-                                </span>
+                                <h2 class="settings-section-title">Preferensi Audio &amp; Notifikasi</h2>
+                                <p class="settings-section-desc">Sesuaikan efek suara synthesizer dan banner notifikasi transaksi.</p>
                             </div>
-                            <label class="switch" style="position:relative; display:inline-block; width:46px; height:24px; flex-shrink:0;">
-                                <input type="checkbox" id="settings-toggle-sound" ${soundEnabled ? 'checked' : ''} style="opacity:0; width:0; height:0;">
-                                <span class="slider" style="
-                                    position:absolute; cursor:pointer; inset:0;
-                                    background-color:${soundEnabled ? '#10b981' : '#374151'};
-                                    border-radius:20px; transition:0.3s;
-                                    display:flex; align-items:center;
-                                ">
-                                    <span class="knob" style="
-                                        height:18px; width:18px; background-color:white;
-                                        border-radius:50%; transition:0.3s;
-                                        transform:translateX(${soundEnabled ? '24px' : '4px'});
-                                        display:block;
-                                    "></span>
-                                </span>
-                            </label>
                         </div>
-
-                        <!-- Toggle 2: Notifikasi Toast In-Game -->
-                        <div style="
-                            display: flex;
-                            align-items: center;
-                            justify-content: space-between;
-                            padding: 0.85rem 1.1rem;
-                            background: rgba(255,255,255,0.02);
-                            border: 1px solid rgba(255,255,255,0.05);
-                            border-radius: var(--radius-md);
-                        ">
-                            <div>
-                                <strong style="font-size: 0.88rem; color: #fff; display: block; margin-bottom: 2px;">
-                                    Pop-up Notifikasi & Peringatan Transaksi (Toast Banners)
-                                </strong>
-                                <span style="font-size: 0.72rem; color: var(--text-dim);">
-                                    Tampilkan banner ringkas di sudut layar saat menerima transfer, dividen, atau berita bursa.
-                                </span>
-                            </div>
-                            <label class="switch" style="position:relative; display:inline-block; width:46px; height:24px; flex-shrink:0;">
-                                <input type="checkbox" id="settings-toggle-toasts" ${toastNotifications ? 'checked' : ''} style="opacity:0; width:0; height:0;">
-                                <span class="slider" style="
-                                    position:absolute; cursor:pointer; inset:0;
-                                    background-color:${toastNotifications ? '#10b981' : '#374151'};
-                                    border-radius:20px; transition:0.3s;
-                                    display:flex; align-items:center;
-                                ">
-                                    <span class="knob" style="
-                                        height:18px; width:18px; background-color:white;
-                                        border-radius:50%; transition:0.3s;
-                                        transform:translateX(${toastNotifications ? '24px' : '4px'});
-                                        display:block;
-                                    "></span>
-                                </span>
-                            </label>
-                        </div>
-
                     </div>
-                </div>
 
-                <!-- Section 5: Cadangan & Pemulihan Data Akun (Backup & Restore) -->
-                <div class="card" style="
-                    background: var(--bg-surface);
-                    border: 1px solid var(--border-color);
-                    border-radius: var(--radius-lg);
-                    padding: 1.35rem 1.5rem;
-                ">
-                    <h2 style="font-size: 1rem; font-weight: 800; color: #fff; margin: 0 0 0.5rem 0; display: flex; align-items: center; gap: 0.4rem;">
-                        <span>📦</span> Cadangan & Pemulihan Data Akun
-                    </h2>
-                    <p style="font-size: 0.75rem; color: var(--text-muted); margin-bottom: 1.1rem;">
-                        Anda dapat mengunduh seluruh progres permainan Anda ke file cadangan JSON untuk disimpan di komputer atau dipindahkan ke peramban lain.
-                    </p>
+                    <div class="settings-rows-list">
+                        <div class="settings-row">
+                            <div class="settings-row-info">
+                                <div class="settings-row-title">
+                                    ${SettingsIcons.volumeOn(15)}
+                                    <span>Efek Suara Antarmuka &amp; Trading (Audio SFX)</span>
+                                </div>
+                                <p class="settings-row-desc">
+                                    Bunyikan efek audio synthesizer saat navigasi, eksekusi order, dan notifikasi sistem.
+                                </p>
+                            </div>
+                            ${this.renderSwitch('settings-toggle-sound', soundEnabled)}
+                        </div>
 
-                    <div style="display: flex; gap: 0.85rem; flex-wrap: wrap;">
-                        <button class="btn btn-secondary" id="btn-export-save" style="
-                            flex: 1;
-                            min-width: 220px;
-                            font-weight: 800;
-                            font-size: 0.82rem;
-                            padding: 10px 16px;
-                            display: inline-flex;
-                            align-items: center;
-                            justify-content: center;
-                            gap: 6px;
-                        ">
-                            📥 Ekspor Cadangan (.JSON)
+                        <div class="settings-row">
+                            <div class="settings-row-info">
+                                <div class="settings-row-title">
+                                    ${Icons.megaphone(15, 'var(--accent-primary)')}
+                                    <span>Pop-up Notifikasi &amp; Peringatan Transaksi (Toast)</span>
+                                </div>
+                                <p class="settings-row-desc">
+                                    Tampilkan banner ringkas di sudut layar saat menerima transfer, dividen, atau berita bursa.
+                                </p>
+                            </div>
+                            ${this.renderSwitch('settings-toggle-toasts', toastNotifications)}
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Section 5: Cadangan & Pemulihan Data Akun -->
+                <section class="settings-section-card">
+                    <div class="settings-section-head is-compact">
+                        <div class="settings-section-title-wrap">
+                            <div class="settings-section-icon">${Icons.box(18)}</div>
+                            <div>
+                                <h2 class="settings-section-title">Cadangan &amp; Pemulihan Data Akun</h2>
+                                <p class="settings-section-desc">
+                                    Unduh seluruh progres permainan ke file JSON atau pulihkan dari cadangan sebelumnya.
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="settings-data-grid">
+                        <button type="button" class="btn btn-secondary settings-data-btn" id="btn-export-save">
+                            <span class="settings-data-btn-icon is-export">${Icons.download(18)}</span>
+                            <span class="settings-data-btn-text">
+                                <strong>Ekspor Cadangan (.JSON)</strong>
+                                <small>Simpan salinan lokal progres akun saat ini</small>
+                            </span>
                         </button>
 
-                        <button class="btn btn-secondary" id="btn-import-save-trigger" style="
-                            flex: 1;
-                            min-width: 220px;
-                            font-weight: 800;
-                            font-size: 0.82rem;
-                            padding: 10px 16px;
-                            display: inline-flex;
-                            align-items: center;
-                            justify-content: center;
-                            gap: 6px;
-                        ">
-                            📤 Impor Data Cadangan (.JSON)
+                        <button type="button" class="btn btn-secondary settings-data-btn" id="btn-import-save-trigger">
+                            <span class="settings-data-btn-icon is-import">${SettingsIcons.upload(18)}</span>
+                            <span class="settings-data-btn-text">
+                                <strong>Impor Data Cadangan (.JSON)</strong>
+                                <small>Pulihkan akun dari file cadangan tersimpan</small>
+                            </span>
                         </button>
                         <input type="file" id="input-import-save" accept=".json" style="display: none;" />
                     </div>
-                </div>
+                </section>
 
-                <!-- Section 6: Zona Keamanan & Sesi (Danger Zone) -->
-                <div class="card" style="
-                    background: rgba(239, 68, 68, 0.03);
-                    border: 1px solid rgba(239, 68, 68, 0.25);
-                    border-radius: var(--radius-lg);
-                    padding: 1.35rem 1.5rem;
-                ">
-                    <h2 style="font-size: 1rem; font-weight: 800; color: #ef4444; margin: 0 0 0.5rem 0; display: flex; align-items: center; gap: 0.4rem;">
-                        <span>⚠️</span> Zona Keamanan & Sesi Akun
-                    </h2>
-                    <p style="font-size: 0.75rem; color: var(--text-muted); margin-bottom: 1rem;">
-                        Aksi berikut akan mempengaruhi status akun dan sesi permainan Anda saat ini. Lakukan dengan penuh kehati-hatian.
-                    </p>
+                <!-- Section 6: Zona Keamanan & Sesi -->
+                <section class="settings-section-card settings-danger-card">
+                    <div class="settings-section-head is-compact">
+                        <div class="settings-section-title-wrap">
+                            <div class="settings-section-icon is-danger">${Icons.shieldAlert(18, '#ef4444')}</div>
+                            <div>
+                                <h2 class="settings-section-title is-danger">Zona Keamanan &amp; Sesi Akun</h2>
+                                <p class="settings-section-desc">
+                                    Aksi berikut memengaruhi sesi login atau mengatur ulang seluruh progres akun ini.
+                                </p>
+                            </div>
+                        </div>
+                    </div>
 
-                    <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
-                        <button class="btn btn-secondary" id="btn-settings-logout" style="
-                            flex: 1;
-                            min-width: 200px;
-                            font-weight: 800;
-                            font-size: 0.85rem;
-                            padding: 10px 16px;
-                            border-color: rgba(255,255,255,0.15);
-                        ">
-                            🚪 Keluar dari Akun (Logout)
+                    <div class="settings-danger-actions">
+                        <button type="button" class="btn btn-secondary settings-danger-btn" id="btn-settings-logout">
+                            ${SettingsIcons.logout(16)}
+                            <span>Keluar dari Akun (Logout)</span>
                         </button>
-                        <button class="btn btn-danger" id="btn-settings-reset" style="
-                            flex: 1;
-                            min-width: 200px;
-                            font-weight: 800;
-                            font-size: 0.85rem;
-                            padding: 10px 16px;
-                        ">
-                            🗑️ Reset Progres Akun Ini
+                        <button type="button" class="btn btn-danger settings-danger-btn" id="btn-settings-reset">
+                            ${SettingsIcons.trash(16)}
+                            <span>Reset Progres Akun Ini</span>
                         </button>
                     </div>
-                </div>
+                </section>
 
             </div>
         `;
@@ -540,14 +357,14 @@ class SettingsPage {
         document.getElementById('btn-settings-save')?.addEventListener('click', (e) => {
             const success = gameState.save();
             if (success) {
-                ui.success(`Progres akun @${gameState.currentUser || 'Pemain'} berhasil disimpan!`, '💾 Sukses Menyimpan');
+                ui.success(`Progres akun @${gameState.currentUser || 'Pemain'} berhasil disimpan!`, 'Sukses Menyimpan');
                 try {
                     import('../Animations.js').then(anim => {
-                        anim.createFloatingText(e.target, '💾 DISIMPAN!', '#10b981');
+                        anim.createFloatingText(e.target, 'DISIMPAN!', '#10b981');
                     });
-                } catch(err) {}
+                } catch (err) {}
             } else {
-                ui.error('Data baru saja disimpan atau memori browser sedang sibuk.', '💾 Info');
+                ui.error('Data baru saja disimpan atau memori browser sedang sibuk.', 'Info');
             }
         });
 
@@ -556,11 +373,11 @@ class SettingsPage {
             const avatars = ['👤', '💼', '🦁', '🦅', '🦊', '🐉', '🚀', '💡', '🛡️', '👑', '💎', '📈', '🏎️', '🤖'];
             const accounts = gameState.getAccounts();
             const currentAvatar = accounts[lowerUser]?.avatar || '👤';
-            let nextIdx = (avatars.indexOf(currentAvatar) + 1) % avatars.length;
+            const nextIdx = (avatars.indexOf(currentAvatar) + 1) % avatars.length;
             const newAvatar = avatars[nextIdx];
 
             gameState.changeAccountAvatar(newAvatar);
-            ui.success(`Avatar akun berhasil diubah ke ${newAvatar}!`, '🖼️ Sukses');
+            ui.success(`Avatar akun berhasil diubah ke ${newAvatar}!`, 'Sukses');
             this.render(containerEl);
         };
         document.getElementById('btn-change-avatar')?.addEventListener('click', handleAvatarChange);
@@ -578,7 +395,7 @@ class SettingsPage {
             }
             try {
                 gameState.changeAccountUsername(newName);
-                ui.success('Nama akun berhasil diubah!', '🛡️ Sukses');
+                ui.success('Nama akun berhasil diubah!', 'Sukses');
                 setTimeout(() => location.reload(), 1000);
             } catch (err) {
                 ui.error(err.message);
@@ -596,7 +413,7 @@ class SettingsPage {
             }
             try {
                 gameState.changeAccountPassword(newPass);
-                ui.success('Password akun berhasil diperbarui!', '🛡️ Sukses');
+                ui.success('Password akun berhasil diperbarui!', 'Sukses');
             } catch (err) {
                 ui.error(err.message);
             }
@@ -641,10 +458,6 @@ class SettingsPage {
         hideBalanceChk?.addEventListener('change', (e) => {
             const checked = e.target.checked;
             gameState.set('settings.hideBalance', checked);
-            const slider = hideBalanceChk.nextElementSibling;
-            const knob = slider.querySelector('.knob');
-            slider.style.backgroundColor = checked ? '#10b981' : '#374151';
-            knob.style.transform = `translateX(${checked ? '24px' : '4px'})`;
             ui.success(checked ? 'Saldo Disembunyikan' : 'Saldo Ditampilkan');
             import('../HomeScreen.js').then(m => m.default.updateBalanceCard());
         });
@@ -655,10 +468,7 @@ class SettingsPage {
                 const tf = btn.dataset.tf;
                 gameState.set('settings.defaultTimeframe', tf);
                 containerEl.querySelectorAll('.btn-timeframe-opt').forEach(b => {
-                    const isTarget = b.dataset.tf === tf;
-                    b.style.background = isTarget ? 'var(--accent-primary)' : 'rgba(255,255,255,0.05)';
-                    b.style.color = isTarget ? '#fff' : 'var(--text-muted)';
-                    b.style.border = isTarget ? 'transparent' : '1px solid rgba(255,255,255,0.1)';
+                    b.classList.toggle('active', b.dataset.tf === tf);
                 });
                 ui.success(`Rentang waktu default diatur ke ${tf.toUpperCase()}`);
             });
@@ -669,10 +479,6 @@ class SettingsPage {
         smoothChartChk?.addEventListener('change', (e) => {
             const checked = e.target.checked;
             gameState.set('settings.smoothChart', checked);
-            const slider = smoothChartChk.nextElementSibling;
-            const knob = slider.querySelector('.knob');
-            slider.style.backgroundColor = checked ? '#10b981' : '#374151';
-            knob.style.transform = `translateX(${checked ? '24px' : '4px'})`;
             ui.success(checked ? 'Animasi grafik diaktifkan' : 'Animasi grafik dinonaktifkan');
         });
 
@@ -681,10 +487,6 @@ class SettingsPage {
         soundChk?.addEventListener('change', (e) => {
             const checked = e.target.checked;
             gameState.set('settings.soundEnabled', checked);
-            const slider = soundChk.nextElementSibling;
-            const knob = slider.querySelector('.knob');
-            slider.style.backgroundColor = checked ? '#10b981' : '#374151';
-            knob.style.transform = `translateX(${checked ? '24px' : '4px'})`;
             ui.success(checked ? 'Efek Suara Diaktifkan' : 'Efek Suara Disenyapkan');
         });
 
@@ -693,10 +495,6 @@ class SettingsPage {
         toastChk?.addEventListener('change', (e) => {
             const checked = e.target.checked;
             gameState.set('settings.toastNotifications', checked);
-            const slider = toastChk.nextElementSibling;
-            const knob = slider.querySelector('.knob');
-            slider.style.backgroundColor = checked ? '#10b981' : '#374151';
-            knob.style.transform = `translateX(${checked ? '24px' : '4px'})`;
             ui.success(checked ? 'Notifikasi Pop-up Diaktifkan' : 'Notifikasi Pop-up Disenyapkan');
         });
 
@@ -714,7 +512,7 @@ class SettingsPage {
                 a.click();
                 document.body.removeChild(a);
                 URL.revokeObjectURL(url);
-                ui.success('File cadangan data berhasil diunduh!', '📥 Ekspor Berhasil');
+                ui.success('File cadangan data berhasil diunduh!', 'Ekspor Berhasil');
             } catch (err) {
                 ui.error('Gagal mengekspor data: ' + err.message);
             }
@@ -745,7 +543,7 @@ class SettingsPage {
                     if (confirmed) {
                         gameState.state = gameState.mergeState(gameState.getDefaultState(), parsed);
                         gameState.save();
-                        ui.success('Data berhasil dipulihkan! Memuat ulang...', '📤 Impor Berhasil');
+                        ui.success('Data berhasil dipulihkan! Memuat ulang...', 'Impor Berhasil');
                         setTimeout(() => location.reload(), 1200);
                     }
                 } catch (err) {

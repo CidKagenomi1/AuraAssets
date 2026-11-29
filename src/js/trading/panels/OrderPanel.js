@@ -21,10 +21,34 @@ import { Icons } from '../../ui/Icons.js';
 
 class OrderPanel {
   formatPrice(price) {
-    if (price === undefined || price === null || isNaN(price)) return '$ 0';
-    if (price >= 1000) return '$ ' + new Intl.NumberFormat('en-US').format(Math.round(price));
-    if (price >= 1) return '$ ' + Number(price).toFixed(2);
-    return '$ ' + Number(price).toFixed(4);
+    const num = Number(price);
+    if (price === undefined || price === null || !Number.isFinite(num) || num <= 0) return '$ 0';
+    if (num >= 1000) return '$ ' + new Intl.NumberFormat('en-US').format(Math.round(num));
+    if (num >= 1) return '$ ' + num.toFixed(2);
+    if (num >= 0.01) return '$ ' + num.toFixed(4);
+    if (num < 0.0001) return '$ ' + num.toFixed(7);
+    return '$ ' + num.toFixed(6);
+  }
+
+  formatInputPrice(price) {
+    const num = Number(price);
+    if (price === undefined || price === null || !Number.isFinite(num) || num <= 0) return '0';
+    if (num >= 1000) return new Intl.NumberFormat('en-US').format(Math.round(num));
+    if (num >= 1) return num.toFixed(2);
+    if (num >= 0.01) return num.toFixed(4);
+    if (num < 0.0001) return num.toFixed(7);
+    return num.toFixed(6);
+  }
+
+  _getNumericInputValue(inputEl, isDecimal = false) {
+    if (!inputEl) return 0;
+    if (typeof inputEl.getNumericValue === 'function') {
+      const val = inputEl.getNumericValue();
+      return Number.isFinite(val) ? val : 0;
+    }
+    const raw = String(inputEl.value || '').replace(/,/g, '');
+    const parsed = isDecimal ? parseFloat(raw) : parseInt(raw, 10);
+    return Number.isFinite(parsed) ? parsed : 0;
   }
 
   calculatePnL(holding, currentPrice) {
@@ -76,7 +100,10 @@ class OrderPanel {
       return avail > 1 ? Math.floor(avail * 0.5) : avail;
     }
     const avail = Math.max(0, (holding?.amount || 0) - (holding?.reservedAmount || 0));
-    return Math.floor(avail * (asset.price || 0) * 0.5);
+    const totalUSD = avail * (asset.price || 0);
+    if (totalUSD <= 0) return 0;
+    const half = Math.floor(totalUSD * 0.5);
+    return half >= 1 ? half : Math.max(1, Math.ceil(totalUSD));
   }
 
   render(asset, assetType) {
@@ -244,7 +271,7 @@ class OrderPanel {
               <span style="font-size: 0.68rem; color: var(--text-muted);">Mark: ${this.formatPrice(asset.price)}</span>
             </div>
             <div class="order-input-wrapper">
-              <input type="text" inputmode="decimal" id="limit-price" value="${this.formatPrice(asset.price).replace('$ ', '')}">
+              <input type="text" inputmode="decimal" id="limit-price" value="${this.formatInputPrice(asset.price)}">
               <span class="order-input-badge">USD</span>
             </div>
             <!-- Quick Price Offsets -->
@@ -302,11 +329,11 @@ class OrderPanel {
           <div id="tpsl-inputs" class="tpsl-inputs-grid" style="display: none;">
             <div class="tpsl-field">
               <label style="color: #10b981; display:flex; align-items:center; gap:4px;">${Icons.target(13, '#10b981')} Take Profit</label>
-              <input type="text" inputmode="decimal" id="tp-price" placeholder="${Math.round(asset.price * 1.1)}">
+              <input type="text" inputmode="decimal" id="tp-price" placeholder="${this.formatInputPrice(asset.price * 1.1)}">
             </div>
             <div class="tpsl-field">
               <label style="color: #ef4444; display:flex; align-items:center; gap:4px;">${Icons.shieldAlert(13, '#ef4444')} Stop Loss</label>
-              <input type="text" inputmode="decimal" id="sl-price" placeholder="${Math.round(asset.price * 0.95)}">
+              <input type="text" inputmode="decimal" id="sl-price" placeholder="${this.formatInputPrice(asset.price * 0.95)}">
             </div>
           </div>
         </div>
@@ -386,9 +413,10 @@ class OrderPanel {
     const marketInput = document.getElementById('market-amount');
     const limitInput = document.getElementById('limit-amount');
     const limitPriceInput = document.getElementById('limit-price');
-    const marketAmount = marketInput?.getNumericValue ? marketInput.getNumericValue() : (parseInt(marketInput?.value?.replace(/,/g, ''), 10) || 0);
-    const limitPrice = limitPriceInput?.getNumericValue ? limitPriceInput.getNumericValue() : (parseFloat(limitPriceInput?.value?.replace(/,/g, '')) || asset.price);
-    const limitAmount = limitInput?.getNumericValue ? limitInput.getNumericValue() : (parseInt(limitInput?.value?.replace(/,/g, ''), 10) || 0);
+    const marketAmount = this._getNumericInputValue(marketInput, false);
+    const parsedLimitPrice = this._getNumericInputValue(limitPriceInput, true);
+    const limitPrice = parsedLimitPrice > 0 ? parsedLimitPrice : asset.price;
+    const limitAmount = this._getNumericInputValue(limitInput, false);
 
     const estTotalEl = document.getElementById('order-est-total');
     const availBalEl = document.getElementById('order-avail-balance');
@@ -424,42 +452,55 @@ class OrderPanel {
 
   calculateMaxBuyOrSell(isLimit, asset, assetType) {
     if (!asset) return 0;
-    const isBuy = document.querySelector('.order-tab-btn.active')?.dataset.side === 'buy';
-    const limitPrice = parseFloat(document.getElementById('limit-price')?.value?.replace(/,/g, '')) || asset.price;
+    const isBuy = document.querySelector('.order-tab-btn.active')?.dataset.side !== 'sell';
+    const parsedLimitPrice = this._getNumericInputValue(document.getElementById('limit-price'), true);
+    const limitPrice = parsedLimitPrice > 0 ? parsedLimitPrice : asset.price;
     const targetPrice = isLimit ? limitPrice : asset.price;
 
     if (isBuy) {
       const balance = gameState.getBalance();
-      return assetType === 'stock' ? Math.floor(balance / targetPrice) : balance;
+      return assetType === 'stock' ? Math.floor(balance / (targetPrice || 1)) : balance;
     } else {
       const portfolio = assetType === 'stock' ? gameState.get('stocks') || {} : gameState.get('crypto') || {};
       const holding = portfolio[asset.symbol];
       if (!holding) return 0;
       if (assetType === 'stock') {
-        return holding.shares - (holding.reservedShares || 0);
+        return Math.max(0, holding.shares - (holding.reservedShares || 0));
       } else {
-        const totalCryptoHoldings = holding.amount - (holding.reservedAmount || 0);
+        const totalCryptoHoldings = Math.max(0, holding.amount - (holding.reservedAmount || 0));
         return Math.floor(totalCryptoHoldings * targetPrice);
       }
     }
   }
 
   executeOrder(asset, assetType, onComplete) {
-    const isBuy = document.querySelector('.order-tab-btn.active')?.dataset.side === 'buy';
+    const isBuy = document.querySelector('.order-tab-btn.active')?.dataset.side !== 'sell';
     const isLimit = document.querySelector('.order-type-btn.active')?.dataset.type === 'limit';
+    const activeAsset = (assetType === 'stock'
+      ? stockMarket.getStock(asset?.symbol)
+      : cryptoMarket.getCrypto(asset?.symbol)) || asset;
+
     try {
-      if (assetType === 'stock') this.executeStockOrder(isBuy, isLimit, asset);
-      else this.executeCryptoOrder(isBuy, isLimit, asset);
+      if (assetType === 'stock') this.executeStockOrder(isBuy, isLimit, activeAsset);
+      else this.executeCryptoOrder(isBuy, isLimit, activeAsset);
 
       if (document.getElementById('tpsl-enabled')?.checked) {
-        const tp = parseFloat(document.getElementById('tp-price').value);
-        const sl = parseFloat(document.getElementById('sl-price').value);
-        if (assetType === 'stock') {
-          if (tp) stockMarket.setTakeProfit(asset.symbol, tp);
-          if (sl) stockMarket.setStopLoss(asset.symbol, sl);
-        } else {
-          if (tp) cryptoMarket.setTakeProfit(asset.symbol, tp);
-          if (sl) cryptoMarket.setStopLoss(asset.symbol, sl);
+        const tp = this._getNumericInputValue(document.getElementById('tp-price'), true);
+        const sl = this._getNumericInputValue(document.getElementById('sl-price'), true);
+        if (tp > 0 || sl > 0) {
+          const portfolio = assetType === 'stock' ? gameState.get('stocks') || {} : gameState.get('crypto') || {};
+          const holding = portfolio[activeAsset.symbol];
+          if (holding) {
+            if (assetType === 'stock') {
+              if (tp > 0) stockMarket.setTakeProfit(activeAsset.symbol, tp);
+              if (sl > 0) stockMarket.setStopLoss(activeAsset.symbol, sl);
+            } else {
+              if (tp > 0) cryptoMarket.setTakeProfit(activeAsset.symbol, tp);
+              if (sl > 0) cryptoMarket.setStopLoss(activeAsset.symbol, sl);
+            }
+          } else if (isBuy && isLimit) {
+            ui.info('TP/SL dapat dipasang setelah Limit Order tereksekusi menjadi posisi aktif.');
+          }
         }
       }
       if (typeof onComplete === 'function') onComplete();
@@ -482,9 +523,23 @@ class OrderPanel {
   executeStockOrder(isBuy, isLimit, asset) {
     const symbol = asset.symbol || asset.id;
     const input = document.getElementById(isLimit ? 'limit-amount' : 'market-amount');
-    const amount = input?.getNumericValue ? input.getNumericValue() : (parseInt(input?.value?.replace(/,/g, ''), 10) || 0);
+    const amount = this._getNumericInputValue(input, false);
     const limitPriceInput = document.getElementById('limit-price');
-    const limitPrice = limitPriceInput?.getNumericValue ? limitPriceInput.getNumericValue() : (parseFloat(limitPriceInput?.value?.replace(/,/g, '')) || asset.price);
+    const limitPrice = this._getNumericInputValue(limitPriceInput, true);
+
+    if (!isBuy) {
+      const holding = (gameState.get('stocks') || {})[symbol];
+      if (!holding || holding.shares <= 0) {
+        throw new Error('Tidak punya saham untuk dijual');
+      }
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      throw new Error('Jumlah lot harus lebih dari 0');
+    }
+    if (isLimit && (!Number.isFinite(limitPrice) || limitPrice <= 0)) {
+      throw new Error('Harga limit harus lebih dari 0');
+    }
+
     if (isBuy) {
       if (isLimit) {
         stockMarket.limitBuy(symbol, amount, limitPrice);
@@ -510,28 +565,37 @@ class OrderPanel {
   executeCryptoOrder(isBuy, isLimit, asset) {
     const symbol = asset.symbol || asset.id;
     const input = document.getElementById(isLimit ? 'limit-amount' : 'market-amount');
-    const amountIDR = input?.getNumericValue ? input.getNumericValue() : (parseInt(input?.value?.replace(/,/g, ''), 10) || 0);
+    const amountUSD = this._getNumericInputValue(input, false);
     const limitPriceInput = document.getElementById('limit-price');
-    const limitPrice = limitPriceInput?.getNumericValue ? limitPriceInput.getNumericValue() : (parseFloat(limitPriceInput?.value?.replace(/,/g, '')) || asset.price);
+    const limitPrice = this._getNumericInputValue(limitPriceInput, true);
     const holding = (gameState.get('crypto') || {})[symbol];
+
+    if (!isBuy && (!holding || holding.amount <= 0)) {
+      throw new Error('Tidak punya saldo kripto untuk dijual');
+    }
+    if (!Number.isFinite(amountUSD) || amountUSD <= 0) {
+      throw new Error('Nominal order harus lebih dari 0');
+    }
+    if (isLimit && (!Number.isFinite(limitPrice) || limitPrice <= 0)) {
+      throw new Error('Harga limit harus lebih dari 0');
+    }
 
     if (isBuy) {
       if (isLimit) {
-        cryptoMarket.limitBuy(symbol, amountIDR, limitPrice);
+        cryptoMarket.limitBuy(symbol, amountUSD, limitPrice);
         ui.success(`Limit Beli ${symbol} @ ${cryptoMarket.formatPrice(limitPrice)}`);
       } else {
-        const r = cryptoMarket.marketBuy(symbol, amountIDR);
+        const r = cryptoMarket.marketBuy(symbol, amountUSD);
         const remBal = gameState.getBalance();
         ui.success(`Beli: ${cryptoMarket.formatAmount(r.cryptoAmount)} ${symbol}. Sisa saldo kas: $ ${financeManager.formatCurrency(remBal)}`);
-        this._maybeShowFirstBuyTip(symbol, amountIDR);
+        this._maybeShowFirstBuyTip(symbol, amountUSD);
       }
     } else {
       if (!holding || holding.amount <= 0) {
-        ui.error('Tidak punya saldo kripto untuk dijual');
-        return;
+        throw new Error('Tidak punya saldo kripto untuk dijual');
       }
       const targetPrice = isLimit ? limitPrice : asset.price;
-      const cryptoAmountToSell = Math.min(amountIDR / targetPrice, holding.amount);
+      const cryptoAmountToSell = Math.min(amountUSD / (targetPrice || 1), holding.amount);
 
       if (isLimit) {
         cryptoMarket.limitSell(symbol, cryptoAmountToSell, limitPrice);
@@ -546,6 +610,17 @@ class OrderPanel {
 
   bindEvents({ asset, assetType, onOrderExecuted, onReRender, onSharePnl }) {
     const symbol = asset.symbol;
+
+    const syncSliderFromInput = (isLimit) => {
+      const inputEl = document.getElementById(isLimit ? 'limit-amount' : 'market-amount');
+      const sliderEl = document.getElementById(isLimit ? 'limit-pct-slider' : 'market-pct-slider');
+      const labelEl = document.getElementById(isLimit ? 'limit-pct-label' : 'market-pct-label');
+      const amount = this._getNumericInputValue(inputEl, false);
+      const maxVal = this.calculateMaxBuyOrSell(isLimit, asset, assetType);
+      const pct = maxVal > 0 ? Math.max(0, Math.min(100, Math.round((amount / maxVal) * 100))) : 0;
+      if (sliderEl) sliderEl.value = pct;
+      if (labelEl) labelEl.textContent = `${pct}%`;
+    };
 
     // BUY / SELL side selector
     document.querySelectorAll('.order-tab-btn').forEach(btn => {
@@ -564,17 +639,6 @@ class OrderPanel {
           }
         }
 
-        // Reset sliders & amounts
-        const marketSlider = document.getElementById('market-pct-slider');
-        const limitSlider = document.getElementById('limit-pct-slider');
-        if (marketSlider) marketSlider.value = 0;
-        if (limitSlider) limitSlider.value = 0;
-
-        const marketPctLabel = document.getElementById('market-pct-label');
-        const limitPctLabel = document.getElementById('limit-pct-label');
-        if (marketPctLabel) marketPctLabel.textContent = '0%';
-        if (limitPctLabel) limitPctLabel.textContent = '0%';
-
         const defaultSideAmt = this._getSmartDefaultAmount(asset, assetType, side);
         const formattedDefaultSideAmt = new Intl.NumberFormat('en-US').format(defaultSideAmt);
         const marketAmountInput = document.getElementById('market-amount');
@@ -582,6 +646,8 @@ class OrderPanel {
         if (marketAmountInput) marketAmountInput.value = formattedDefaultSideAmt;
         if (limitAmountInput) limitAmountInput.value = formattedDefaultSideAmt;
 
+        syncSliderFromInput(false);
+        syncSliderFromInput(true);
         this.updateOrderTotal(asset, assetType);
       });
     });
@@ -596,22 +662,24 @@ class OrderPanel {
         const lForm = document.getElementById('limit-form');
         if (mForm) mForm.style.display = type === 'market' ? 'block' : 'none';
         if (lForm) lForm.style.display = type === 'limit' ? 'block' : 'none';
+        syncSliderFromInput(type === 'limit');
         this.updateOrderTotal(asset, assetType);
       });
     });
 
     // Percentage calculation helper
     const updateAmountFromPercent = (pct, isLimit) => {
-      const isBuy = document.querySelector('.order-tab-btn.active')?.dataset.side === 'buy';
+      const isBuy = document.querySelector('.order-tab-btn.active')?.dataset.side !== 'sell';
       const limitPriceInputEl = document.getElementById('limit-price');
-      const limitPrice = limitPriceInputEl?.getNumericValue ? limitPriceInputEl.getNumericValue() : (parseFloat(limitPriceInputEl?.value?.replace(/,/g, '')) || asset.price);
+      const parsedLimitPrice = this._getNumericInputValue(limitPriceInputEl, true);
+      const limitPrice = parsedLimitPrice > 0 ? parsedLimitPrice : asset.price;
       const targetPrice = isLimit ? limitPrice : asset.price;
       let finalVal = 0;
 
       if (isBuy) {
         const balance = gameState.getBalance();
         if (assetType === 'stock') {
-          const maxShares = Math.floor(balance / targetPrice);
+          const maxShares = Math.floor(balance / (targetPrice || 1));
           finalVal = Math.floor(maxShares * (pct / 100));
         } else {
           finalVal = Math.floor(balance * (pct / 100));
@@ -621,10 +689,10 @@ class OrderPanel {
         const holding = portfolio[symbol];
         if (holding) {
           if (assetType === 'stock') {
-            const availableShares = holding.shares - (holding.reservedShares || 0);
+            const availableShares = Math.max(0, holding.shares - (holding.reservedShares || 0));
             finalVal = Math.floor(availableShares * (pct / 100));
           } else {
-            const totalCryptoHoldings = holding.amount - (holding.reservedAmount || 0);
+            const totalCryptoHoldings = Math.max(0, holding.amount - (holding.reservedAmount || 0));
             const totalValueUSD = totalCryptoHoldings * targetPrice;
             finalVal = Math.floor(totalValueUSD * (pct / 100));
           }
@@ -671,15 +739,13 @@ class OrderPanel {
     document.querySelectorAll('.price-suggest-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         const offset = parseFloat(btn.dataset.offset);
-        let targetPrice = asset.price;
-        if (offset !== 0) {
-          targetPrice = asset.price * (1 + offset);
-        }
+        const targetPrice = offset === 0 ? asset.price : asset.price * (1 + offset);
 
         const priceInput = document.getElementById('limit-price');
         if (priceInput) {
-          priceInput.value = assetType === 'stock' ? Math.round(targetPrice) : targetPrice.toFixed(4);
+          priceInput.value = this.formatInputPrice(targetPrice);
         }
+        syncSliderFromInput(true);
         this.updateOrderTotal(asset, assetType);
       });
     });
@@ -701,7 +767,10 @@ class OrderPanel {
         showZeroAppend: false,
         showMax: false
       });
-      marketAmtInput.addEventListener('input', () => this.updateOrderTotal(asset, assetType));
+      marketAmtInput.addEventListener('input', () => {
+        syncSliderFromInput(false);
+        this.updateOrderTotal(asset, assetType);
+      });
     }
     if (limitAmtInput) {
       ui.setupNumericInput(limitAmtInput, {
@@ -709,23 +778,29 @@ class OrderPanel {
         showZeroAppend: false,
         showMax: false
       });
-      limitAmtInput.addEventListener('input', () => this.updateOrderTotal(asset, assetType));
+      limitAmtInput.addEventListener('input', () => {
+        syncSliderFromInput(true);
+        this.updateOrderTotal(asset, assetType);
+      });
     }
 
     const limitPriceInput = document.getElementById('limit-price');
     if (limitPriceInput) {
       ui.setupNumericInput(limitPriceInput, {
-        isDecimal: assetType === 'crypto',
+        isDecimal: true,
         showZeroAppend: false,
         showMax: false
       });
-      limitPriceInput.addEventListener('input', () => this.updateOrderTotal(asset, assetType));
+      limitPriceInput.addEventListener('input', () => {
+        syncSliderFromInput(true);
+        this.updateOrderTotal(asset, assetType);
+      });
     }
 
     const tpPriceInput = document.getElementById('tp-price');
     if (tpPriceInput) {
       ui.setupNumericInput(tpPriceInput, {
-        isDecimal: assetType === 'crypto',
+        isDecimal: true,
         showZeroAppend: false,
         showMax: false
       });
@@ -734,7 +809,7 @@ class OrderPanel {
     const slPriceInput = document.getElementById('sl-price');
     if (slPriceInput) {
       ui.setupNumericInput(slPriceInput, {
-        isDecimal: assetType === 'crypto',
+        isDecimal: true,
         showZeroAppend: false,
         showMax: false
       });
@@ -745,15 +820,28 @@ class OrderPanel {
       if (inputs) inputs.style.display = e.target.checked ? 'grid' : 'none';
     });
 
-    // Execute button
+    // Execute button (guarded against rapid double-click during re-render)
+    let isSubmitting = false;
     document.getElementById('execute-order')?.addEventListener('click', () => {
+      if (isSubmitting) return;
+      isSubmitting = true;
+      let succeeded = false;
       this.executeOrder(asset, assetType, () => {
+        succeeded = true;
         if (typeof onOrderExecuted === 'function') onOrderExecuted();
         setTimeout(() => {
+          isSubmitting = false;
           if (typeof onReRender === 'function') onReRender();
         }, 400);
       });
+      if (!succeeded) {
+        isSubmitting = false;
+      }
     });
+
+    // Initial slider & total sync for pre-filled default amount
+    syncSliderFromInput(false);
+    syncSliderFromInput(true);
 
     // Close position button with confirmation modal
     document.getElementById('btn-close-pos')?.addEventListener('click', () => {

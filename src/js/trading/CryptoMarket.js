@@ -329,14 +329,22 @@ class CryptoMarket {
     // MARKET ORDER (Real volume & price impact)
     // ========================================
 
-    marketBuy(symbol, amountUSD) {
-        if (!symbol) throw new Error('Crypto not found');
-        const cKey = typeof symbol === 'string' ? symbol.toUpperCase() : symbol;
-        const crypto = this.cryptos[cKey] || this.cryptos[symbol];
-        if (!crypto) throw new Error('Crypto not found');
-        if (amountUSD <= 0) throw new Error('Invalid amount');
+    _resolveKey(symbol) {
+        if (!symbol) return null;
+        if (this.cryptos[symbol]) return symbol;
+        const upper = typeof symbol === 'string' ? symbol.toUpperCase() : String(symbol).toUpperCase();
+        if (this.cryptos[upper]) return upper;
+        const lower = typeof symbol === 'string' ? symbol.toLowerCase() : String(symbol).toLowerCase();
+        return Object.keys(this.cryptos).find(k => k.toLowerCase() === lower) || null;
+    }
 
-        const actualSymbol = crypto.symbol || cKey;
+    marketBuy(symbol, amountUSD) {
+        const key = this._resolveKey(symbol);
+        const crypto = key ? this.cryptos[key] : null;
+        if (!crypto) throw new Error('Crypto not found');
+        if (!Number.isFinite(amountUSD) || amountUSD <= 0) throw new Error('Nominal order harus lebih dari 0');
+
+        const actualSymbol = crypto.symbol || key;
 
         // Check if token is currently locked in active Launchpad Presale (cannot buy in open market until listing after 5h)
         const piDrops = gameState.get('passiveIncome.launchdrops') || [];
@@ -346,7 +354,7 @@ class CryptoMarket {
         }
 
         const balance = gameState.getBalance();
-        if (amountUSD > balance) throw new Error('Saldo tidak cukup');
+        if (amountUSD > balance + 1e-6) throw new Error('Saldo tidak cukup');
 
         const cryptoAmount = amountUSD / (crypto.price || 1);
 
@@ -369,7 +377,7 @@ class CryptoMarket {
 
         gameState.update('player', p => ({
             ...p,
-            balance: p.balance - amountUSD
+            balance: Math.max(0, p.balance - amountUSD)
         }));
 
         this.addToWallet(actualSymbol, cryptoAmount, crypto.price);
@@ -407,12 +415,11 @@ class CryptoMarket {
     }
 
     marketSell(symbol, cryptoAmount) {
-        if (!symbol) throw new Error('Crypto not found');
-        const cKey = typeof symbol === 'string' ? symbol.toUpperCase() : symbol;
-        const crypto = this.cryptos[cKey] || this.cryptos[symbol];
+        const key = this._resolveKey(symbol);
+        const crypto = key ? this.cryptos[key] : null;
         if (!crypto) throw new Error('Crypto not found');
 
-        const actualSymbol = crypto.symbol || cKey;
+        const actualSymbol = crypto.symbol || key;
         const wallet = gameState.get('crypto') || {};
         const holding = wallet[actualSymbol] || wallet[symbol];
 
@@ -500,13 +507,13 @@ class CryptoMarket {
     // ========================================
 
     limitBuy(symbol, amountUSD, limitPrice) {
-        if (!symbol) throw new Error('Crypto not found');
-        const cKey = typeof symbol === 'string' ? symbol.toUpperCase() : symbol;
-        const crypto = this.cryptos[cKey] || this.cryptos[symbol];
+        const key = this._resolveKey(symbol);
+        const crypto = key ? this.cryptos[key] : null;
         if (!crypto) throw new Error('Crypto not found');
-        if (amountUSD <= 0) throw new Error('Invalid amount');
+        if (!Number.isFinite(amountUSD) || amountUSD <= 0) throw new Error('Nominal order harus lebih dari 0');
+        if (!Number.isFinite(limitPrice) || limitPrice <= 0) throw new Error('Harga limit tidak valid');
 
-        const actualSymbol = crypto.symbol || cKey;
+        const actualSymbol = crypto.symbol || key;
 
         // Check if token is currently locked in active Launchpad Presale
         const piDrops = gameState.get('passiveIncome.launchdrops') || [];
@@ -516,12 +523,12 @@ class CryptoMarket {
         }
 
         const balance = gameState.getBalance();
-        if (amountUSD > balance) throw new Error('Saldo tidak cukup');
+        if (amountUSD > balance + 1e-6) throw new Error('Saldo tidak cukup');
 
         // Reserve balance
         gameState.update('player', p => ({
             ...p,
-            balance: p.balance - amountUSD
+            balance: Math.max(0, p.balance - amountUSD)
         }));
 
         const order = {
@@ -543,12 +550,12 @@ class CryptoMarket {
     }
 
     limitSell(symbol, cryptoAmount, limitPrice) {
-        if (!symbol) throw new Error('Crypto not found');
-        const cKey = typeof symbol === 'string' ? symbol.toUpperCase() : symbol;
-        const crypto = this.cryptos[cKey] || this.cryptos[symbol];
+        const key = this._resolveKey(symbol);
+        const crypto = key ? this.cryptos[key] : null;
         if (!crypto) throw new Error('Crypto not found');
+        if (!Number.isFinite(limitPrice) || limitPrice <= 0) throw new Error('Harga limit tidak valid');
 
-        const actualSymbol = crypto.symbol || cKey;
+        const actualSymbol = crypto.symbol || key;
         const wallet = gameState.get('crypto') || {};
         const holding = wallet[actualSymbol] || wallet[symbol];
 
@@ -670,27 +677,29 @@ class CryptoMarket {
     // ========================================
 
     setTakeProfit(symbol, targetPrice) {
+        const key = this._resolveKey(symbol) || symbol;
         const wallet = gameState.get('crypto') || {};
-        const holding = wallet[symbol];
+        const holding = wallet[key] || wallet[symbol];
         if (!holding) throw new Error('Tidak punya crypto ini');
 
         holding.takeProfit = targetPrice;
         gameState.set('crypto', wallet);
 
-        gameState.emit('cryptoTpslSet', { symbol, type: 'TP', price: targetPrice });
-        return { symbol, takeProfit: targetPrice };
+        gameState.emit('cryptoTpslSet', { symbol: key, type: 'TP', price: targetPrice });
+        return { symbol: key, takeProfit: targetPrice };
     }
 
     setStopLoss(symbol, targetPrice) {
+        const key = this._resolveKey(symbol) || symbol;
         const wallet = gameState.get('crypto') || {};
-        const holding = wallet[symbol];
+        const holding = wallet[key] || wallet[symbol];
         if (!holding) throw new Error('Tidak punya crypto ini');
 
         holding.stopLoss = targetPrice;
         gameState.set('crypto', wallet);
 
-        gameState.emit('cryptoTpslSet', { symbol, type: 'SL', price: targetPrice });
-        return { symbol, stopLoss: targetPrice };
+        gameState.emit('cryptoTpslSet', { symbol: key, type: 'SL', price: targetPrice });
+        return { symbol: key, stopLoss: targetPrice };
     }
 
     checkTakeProfitStopLoss() {
@@ -734,16 +743,17 @@ class CryptoMarket {
     // ========================================
 
     addToWallet(symbol, amount, price) {
+        const key = this._resolveKey(symbol) || symbol;
         const wallet = gameState.get('crypto') || {};
-        if (!wallet[symbol]) {
-            wallet[symbol] = { amount: 0, avgBuyPrice: 0, totalInvested: 0 };
+        if (!wallet[key]) {
+            wallet[key] = { amount: 0, avgBuyPrice: 0, totalInvested: 0 };
         }
 
-        const existing = wallet[symbol];
+        const existing = wallet[key];
         const newTotal = existing.amount + amount;
         const newInvested = existing.totalInvested + (price * amount);
 
-        wallet[symbol] = {
+        wallet[key] = {
             ...existing,
             amount: newTotal,
             avgBuyPrice: newInvested / newTotal,
@@ -754,9 +764,11 @@ class CryptoMarket {
     }
 
     removeFromWallet(symbol, amount, fromReserved = false) {
+        const key = this._resolveKey(symbol) || symbol;
         const wallet = gameState.get('crypto') || {};
-        const holding = wallet[symbol];
+        const holding = wallet[key] || wallet[symbol];
         if (!holding) return;
+        const walletKey = wallet[key] ? key : symbol;
 
         holding.amount -= amount;
         holding.totalInvested -= (holding.avgBuyPrice * amount);
@@ -766,7 +778,7 @@ class CryptoMarket {
         }
 
         if (holding.amount <= 0.00000001) {
-            delete wallet[symbol];
+            delete wallet[walletKey];
         }
 
         gameState.set('crypto', wallet);
@@ -785,11 +797,11 @@ class CryptoMarket {
     // ========================================
 
     getCrypto(symbol) {
-        if (!symbol) return null;
-        const cKey = typeof symbol === 'string' ? symbol.toUpperCase() : symbol;
-        const crypto = this.cryptos[cKey] || this.cryptos[symbol];
+        const key = this._resolveKey(symbol);
+        if (!key) return null;
+        const crypto = this.cryptos[key];
         if (crypto && !crypto.symbol) {
-            crypto.symbol = typeof symbol === 'string' ? symbol.toUpperCase() : symbol;
+            crypto.symbol = key;
         }
         return crypto;
     }

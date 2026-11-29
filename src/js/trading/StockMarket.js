@@ -213,8 +213,9 @@ class StockMarket {
      * Register a new IPO dynamic stock
      */
     registerIPO(symbol, name, price, sector, volatility) {
-        if (this.stocks[symbol]) return;
+        if (!symbol || this.stocks[symbol]) return;
         this.stocks[symbol] = {
+            symbol,
             name,
             price,
             basePrice: price,
@@ -224,6 +225,9 @@ class StockMarket {
             previousPrice: price,
             change: 0
         };
+        try {
+            auraEconomy.init({ [symbol]: this.stocks[symbol] }, {});
+        } catch (_) {}
         console.log(`📈 Registered IPO for ticker: ${symbol} (${name}) at $${price}`);
     }
 
@@ -397,12 +401,12 @@ class StockMarket {
         const sKey = typeof symbol === 'string' ? symbol.toUpperCase() : symbol;
         const stock = this.stocks[sKey] || this.stocks[symbol];
         if (!stock) throw new Error('Stock not found');
-        if (shares <= 0) throw new Error('Invalid shares');
+        if (!Number.isFinite(shares) || shares <= 0) throw new Error('Jumlah lot harus lebih dari 0');
 
         const totalCost = stock.price * shares;
         const balance = gameState.getBalance();
 
-        if (totalCost > balance) throw new Error('Saldo tidak cukup');
+        if (totalCost > balance + 1e-6) throw new Error('Saldo tidak cukup');
 
         const actualSymbol = stock.symbol || sKey;
 
@@ -425,7 +429,7 @@ class StockMarket {
 
         gameState.update('player', p => ({
             ...p,
-            balance: p.balance - totalCost
+            balance: Math.max(0, p.balance - totalCost)
         }));
 
         this.addToPortfolio(actualSymbol, shares, stock.price);
@@ -562,18 +566,18 @@ class StockMarket {
         const sKey = typeof symbol === 'string' ? symbol.toUpperCase() : symbol;
         const stock = this.stocks[sKey] || this.stocks[symbol];
         if (!stock) throw new Error('Stock not found');
-        if (shares <= 0) throw new Error('Invalid shares');
-        if (limitPrice <= 0) throw new Error('Invalid limit price');
+        if (!Number.isFinite(shares) || shares <= 0) throw new Error('Jumlah lot harus lebih dari 0');
+        if (!Number.isFinite(limitPrice) || limitPrice <= 0) throw new Error('Harga limit tidak valid');
 
         const totalCost = limitPrice * shares;
         const balance = gameState.getBalance();
 
-        if (totalCost > balance) throw new Error('Saldo tidak cukup untuk order');
+        if (totalCost > balance + 1e-6) throw new Error('Saldo tidak cukup untuk order');
 
         // Reserve balance
         gameState.update('player', p => ({
             ...p,
-            balance: p.balance - totalCost
+            balance: Math.max(0, p.balance - totalCost)
         }));
 
         const actualSymbol = stock.symbol || sKey;

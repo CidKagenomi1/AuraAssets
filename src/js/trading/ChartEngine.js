@@ -1,11 +1,11 @@
 /**
  * ChartEngine.js - High-Performance Interactive Trading Chart Powered by TradingView Lightweight Charts
  * Features:
- *  - Ultra-lightweight (<50 KB gzip) native Canvas financial chart engine
+ *  - Ultra-lightweight native Canvas financial chart engine
  *  - Incremental live bar updates via series.update() without resetting zoom/pan
  *  - Area/Line Chart & Candlestick Chart (OHLC) with instant switching
- *  - Touch-friendly pan, pinch-to-zoom & crosshair price marker
- *  - Optional Volume histogram overlay pinned at bottom 22%
+ *  - Floating in-canvas OHLC HUD overlay with zero toolbar layout shift
+ *  - Touch-friendly pan, pinch-to-zoom, fitContent() reset & Volume overlay
  */
 
 function addChartSeries(chart, lwc, kind, opts = {}) {
@@ -64,12 +64,33 @@ export function getChartPriceFormat(samplePrice) {
     return { type: 'price', precision: 2, minMove: 0.01 };
 }
 
+export function formatChartPrice(price) {
+    const num = Number(price);
+    if (!Number.isFinite(num)) return '$ --';
+    const abs = Math.abs(num);
+    const decimals = abs > 0 && abs < 0.01 ? 6 : (abs > 0 && abs < 1 ? 4 : 2);
+    const formatted = new Intl.NumberFormat('en-US', {
+        minimumFractionDigits: decimals,
+        maximumFractionDigits: decimals
+    }).format(num);
+    return `$ ${formatted}`;
+}
+
+function formatCompactVolume(vol) {
+    const n = Number(vol) || 0;
+    if (n <= 0) return '0';
+    if (n >= 1e9) return `${(n / 1e9).toFixed(2)}B`;
+    if (n >= 1e6) return `${(n / 1e6).toFixed(2)}M`;
+    if (n >= 1e3) return `${(n / 1e3).toFixed(1)}K`;
+    return Math.round(n).toLocaleString('en-US');
+}
+
 class ChartEngine {
     constructor(containerId) {
         this.containerId = containerId;
         this.container = document.getElementById(containerId);
         this.chartType = 'line'; // 'line' or 'candlestick'
-        this.showVolume = false; // Volume indicator is optional (default off for clean view)
+        this.showVolume = false;
         this.data = [];
         this.lwc = null;
         this.chart = null;
@@ -81,7 +102,6 @@ class ChartEngine {
         this._resizeObserver = null;
         this._windowResizeHandler = null;
         this._resizeTimeout = null;
-        this._clearHoverTimeout = null;
         this._lastWidth = 0;
         this._lastHeight = 0;
 
@@ -93,6 +113,8 @@ class ChartEngine {
         this._renderedLength = 0;
         this._renderedIsUp = null;
         this._volumeByTime = new Map();
+        this._candleByTime = new Map();
+        this._latestCandle = null;
     }
 
     async init() {
@@ -101,9 +123,9 @@ class ChartEngine {
 
         // Sleek initial loader
         this.container.innerHTML = `
-            <div style="display:flex; flex-direction:column; align-items:center; justify-content:center; height:100%; color:var(--text-muted); font-size:0.85rem; gap:0.5rem;">
-                <span style="display:inline-block; animation:spin 1s linear infinite; font-size:1.25rem;">⟳</span>
-                <span>Memuat Grafik Pasar...</span>
+            <div class="chart-loading-state">
+                <span class="chart-loading-spinner"></span>
+                <span>Memuat Grafik TradingView...</span>
             </div>
         `;
 
@@ -114,44 +136,51 @@ class ChartEngine {
             this.container.innerHTML = '';
 
             const width = Math.max(260, this.container.clientWidth || 320);
-            const height = Math.max(260, this.container.clientHeight || 340);
+            const height = Math.max(240, this.container.clientHeight || 340);
             const isMobile = typeof window !== 'undefined' && window.innerWidth <= 768;
 
             this.chart = this.lwc.createChart(this.container, {
                 width,
                 height,
+                localization: {
+                    priceFormatter: (p) => formatChartPrice(p)
+                },
                 layout: {
                     background: { type: this.lwc.ColorType?.Solid ?? 'solid', color: 'transparent' },
-                    textColor: '#a1a1aa',
-                    fontFamily: 'Inter, sans-serif',
+                    textColor: '#9ca3af',
+                    fontFamily: "'JetBrains Mono', 'Inter', sans-serif",
                     fontSize: isMobile ? 10 : 11,
-                    attributionLogo: true
+                    attributionLogo: false
                 },
                 grid: {
-                    vertLines: { color: 'rgba(255, 255, 255, 0.04)' },
-                    horzLines: { color: 'rgba(255, 255, 255, 0.04)' }
+                    vertLines: { color: 'rgba(255, 255, 255, 0.035)' },
+                    horzLines: { color: 'rgba(255, 255, 255, 0.035)' }
                 },
                 rightPriceScale: {
                     borderColor: 'rgba(255, 255, 255, 0.08)',
-                    scaleMargins: { top: 0.12, bottom: this.showVolume ? 0.25 : 0.1 }
+                    scaleMargins: { top: 0.16, bottom: this.showVolume ? 0.24 : 0.1 }
                 },
                 timeScale: {
                     borderColor: 'rgba(255, 255, 255, 0.08)',
                     timeVisible: true,
                     secondsVisible: false,
-                    rightOffset: 4
+                    rightOffset: isMobile ? 3 : 6,
+                    barSpacing: isMobile ? 6 : 8,
+                    minBarSpacing: 3
                 },
                 crosshair: {
                     mode: this.lwc.CrosshairMode?.Normal ?? 0,
                     vertLine: {
-                        color: 'rgba(255, 255, 255, 0.28)',
+                        color: 'rgba(255, 255, 255, 0.24)',
                         width: 1,
-                        style: this.lwc.LineStyle?.Dashed ?? 2
+                        style: this.lwc.LineStyle?.Dashed ?? 2,
+                        labelBackgroundColor: '#1f2937'
                     },
                     horzLine: {
-                        color: 'rgba(255, 255, 255, 0.28)',
+                        color: 'rgba(255, 255, 255, 0.24)',
                         width: 1,
-                        style: this.lwc.LineStyle?.Dashed ?? 2
+                        style: this.lwc.LineStyle?.Dashed ?? 2,
+                        labelBackgroundColor: '#1f2937'
                     }
                 },
                 handleScroll: {
@@ -169,26 +198,30 @@ class ChartEngine {
 
             this.chart.subscribeCrosshairMove((param) => {
                 if (!param || !param.time || !param.point || param.point.x < 0 || param.point.y < 0 || !this.mainSeries) {
-                    this._clearHoverMarker(2500);
+                    this._renderOhlcHud(this._latestCandle, false);
                     return;
                 }
+
+                const cached = this._candleByTime.get(param.time);
+                if (cached) {
+                    this._renderOhlcHud(cached, true);
+                    return;
+                }
+
                 const seriesData = param.seriesData?.get(this.mainSeries);
                 if (!seriesData) return;
 
-                const price = seriesData.close !== undefined ? seriesData.close : seriesData.value;
-                if (typeof price !== 'number') return;
+                const closeVal = seriesData.close !== undefined ? seriesData.close : seriesData.value;
+                if (typeof closeVal !== 'number') return;
 
-                const ts = typeof param.time === 'number' ? param.time * 1000 : Date.now();
-                const d = new Date(ts);
-                const timeLabel = d.toLocaleString('en-US', {
-                    month: 'short',
-                    day: 'numeric',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    hour12: false
-                });
-                const vol = this._volumeByTime.get(param.time) ?? null;
-                this._updateHoverMarker(timeLabel, price, vol);
+                this._renderOhlcHud({
+                    time: param.time,
+                    open: seriesData.open ?? closeVal,
+                    high: seriesData.high ?? closeVal,
+                    low: seriesData.low ?? closeVal,
+                    close: closeVal,
+                    volume: this._volumeByTime.get(param.time) ?? 0
+                }, true);
             });
 
             this._initialized = true;
@@ -235,7 +268,7 @@ class ChartEngine {
             console.error('Failed to initialize Lightweight Charts:', err);
             if (this.container) {
                 this.container.innerHTML = `
-                    <div style="display:flex; align-items:center; justify-content:center; height:100%; color:#ef4444; font-size:0.85rem;">
+                    <div class="chart-loading-state is-error">
                         Gagal memuat pustaka grafik. Periksa koneksi internet.
                     </div>
                 `;
@@ -247,6 +280,12 @@ class ChartEngine {
         this.data = Array.isArray(candles) ? candles : [];
         if (!this._initialized || !this.chart) return;
         this.render();
+    }
+
+    fitContent() {
+        if (this.chart) {
+            this.chart.timeScale().fitContent();
+        }
     }
 
     setChartType(type) {
@@ -289,87 +328,73 @@ class ChartEngine {
         const candleBtn = document.getElementById('btn-chart-type-candle');
 
         if (lineBtn && candleBtn) {
-            if (this.chartType === 'line') {
-                lineBtn.classList.add('active');
-                lineBtn.style.background = 'var(--accent-primary)';
-                lineBtn.style.color = '#000';
-                lineBtn.style.fontWeight = '800';
-
-                candleBtn.classList.remove('active');
-                candleBtn.style.background = 'transparent';
-                candleBtn.style.color = 'var(--text-muted)';
-                candleBtn.style.fontWeight = '700';
-            } else {
-                candleBtn.classList.add('active');
-                candleBtn.style.background = 'var(--accent-primary)';
-                candleBtn.style.color = '#000';
-                candleBtn.style.fontWeight = '800';
-
-                lineBtn.classList.remove('active');
-                lineBtn.style.background = 'transparent';
-                lineBtn.style.color = 'var(--text-muted)';
-                lineBtn.style.fontWeight = '700';
-            }
+            lineBtn.classList.toggle('active', this.chartType === 'line');
+            candleBtn.classList.toggle('active', this.chartType === 'candlestick');
+            lineBtn.style.cssText = '';
+            candleBtn.style.cssText = '';
         }
     }
 
     _syncVolumeButton() {
         const btn = document.getElementById('btn-toggle-volume');
         if (btn) {
-            if (this.showVolume) {
-                btn.style.background = 'rgba(16, 185, 129, 0.2)';
-                btn.style.borderColor = 'rgba(16, 185, 129, 0.4)';
-                btn.style.color = '#10b981';
-                btn.style.fontWeight = '800';
-            } else {
-                btn.style.background = 'rgba(255, 255, 255, 0.04)';
-                btn.style.borderColor = 'rgba(255, 255, 255, 0.08)';
-                btn.style.color = 'var(--text-muted)';
-                btn.style.fontWeight = '700';
-            }
+            btn.classList.toggle('active', this.showVolume);
+            btn.style.cssText = '';
         }
     }
 
-    _updateHoverMarker(time, price, volume = null) {
-        if (this._clearHoverTimeout) {
-            clearTimeout(this._clearHoverTimeout);
-            this._clearHoverTimeout = null;
-        }
-        const markerWrap = document.getElementById('chart-hover-marker-info');
-        const timeEl = document.getElementById('chart-hover-time');
-        const priceEl = document.getElementById('chart-hover-price');
-
-        if (markerWrap && timeEl && priceEl) {
-            markerWrap.style.display = 'inline-flex';
-            timeEl.textContent = time;
-            const decimals = price < 0.01 ? 6 : (price < 1 ? 4 : 2);
-            const formatted = new Intl.NumberFormat('en-US', {
-                minimumFractionDigits: decimals,
-                maximumFractionDigits: decimals
-            }).format(price);
-
-            let text = `$ ${formatted}`;
-            if (volume !== null && volume !== undefined && volume > 0) {
-                text += ` • Vol ${new Intl.NumberFormat('en-US').format(Math.round(volume))}`;
-            }
-            priceEl.textContent = text;
-        }
+    _formatHudTime(unixSec) {
+        if (typeof unixSec !== 'number' || !unixSec) return '--:--';
+        const d = new Date(unixSec * 1000);
+        return d.toLocaleString('en-US', {
+            month: 'short',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false
+        });
     }
 
-    _clearHoverMarker(delay = 0) {
-        if (this._clearHoverTimeout) {
-            clearTimeout(this._clearHoverTimeout);
-            this._clearHoverTimeout = null;
-        }
-        const markerWrap = document.getElementById('chart-hover-marker-info');
-        if (!markerWrap) return;
+    _renderOhlcHud(candle, isHover = false) {
+        const hudEl = document.getElementById('chart-ohlc-hud');
+        if (!hudEl) return;
 
-        if (delay > 0) {
-            this._clearHoverTimeout = setTimeout(() => {
-                markerWrap.style.display = 'none';
-            }, delay);
+        if (!candle) {
+            hudEl.innerHTML = '';
+            hudEl.style.display = 'none';
+            return;
+        }
+
+        hudEl.style.display = 'inline-flex';
+        const isUp = candle.close >= candle.open;
+        const toneClass = isUp ? 'is-up' : 'is-down';
+        const timeBadge = isHover
+            ? `<span class="ohlc-time">${this._formatHudTime(candle.time)}</span>`
+            : `<span class="ohlc-live-badge"><span class="ohlc-live-dot"></span>LIVE</span>`;
+
+        const volHtml = candle.volume > 0
+            ? `<span class="ohlc-item"><span class="ohlc-label">V</span> <span class="ohlc-val">${formatCompactVolume(candle.volume)}</span></span>`
+            : '';
+
+        if (this.chartType === 'candlestick') {
+            hudEl.innerHTML = `
+                ${timeBadge}
+                <span class="ohlc-item"><span class="ohlc-label">O</span> <span class="ohlc-val ${toneClass}">${formatChartPrice(candle.open)}</span></span>
+                <span class="ohlc-item"><span class="ohlc-label">H</span> <span class="ohlc-val ${toneClass}">${formatChartPrice(candle.high)}</span></span>
+                <span class="ohlc-item"><span class="ohlc-label">L</span> <span class="ohlc-val ${toneClass}">${formatChartPrice(candle.low)}</span></span>
+                <span class="ohlc-item"><span class="ohlc-label">C</span> <span class="ohlc-val ${toneClass}">${formatChartPrice(candle.close)}</span></span>
+                ${volHtml}
+            `;
         } else {
-            markerWrap.style.display = 'none';
+            const baseOpen = candle.open || candle.close || 1;
+            const pct = ((candle.close - baseOpen) / baseOpen) * 100;
+            const pctStr = `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%`;
+            hudEl.innerHTML = `
+                ${timeBadge}
+                <span class="ohlc-item"><span class="ohlc-val ${toneClass}">${formatChartPrice(candle.close)}</span></span>
+                <span class="ohlc-pct ${toneClass}">${pctStr}</span>
+                ${volHtml}
+            `;
         }
     }
 
@@ -403,9 +428,12 @@ class ChartEngine {
             const isUp = lastCandle.close >= firstCandle.close;
 
             this._volumeByTime.clear();
+            this._candleByTime.clear();
             for (const c of candles) {
                 this._volumeByTime.set(c.time, c.volume);
+                this._candleByTime.set(c.time, c);
             }
+            this._latestCandle = lastCandle;
 
             const canIncrementalUpdate = Boolean(
                 this.mainSeries &&
@@ -442,6 +470,7 @@ class ChartEngine {
 
                 this._renderedLastTime = lastCandle.time;
                 this._renderedLength = candles.length;
+                this._renderOhlcHud(lastCandle, false);
                 return;
             }
 
@@ -454,7 +483,7 @@ class ChartEngine {
             const priceFormat = getChartPriceFormat(lastCandle.close);
 
             this.chart.priceScale('right').applyOptions({
-                scaleMargins: { top: 0.12, bottom: this.showVolume ? 0.25 : 0.1 }
+                scaleMargins: { top: 0.16, bottom: this.showVolume ? 0.24 : 0.1 }
             });
 
             if (this.chartType === 'line') {
@@ -465,7 +494,9 @@ class ChartEngine {
                     lineWidth: 2,
                     priceFormat,
                     crosshairMarkerVisible: true,
-                    crosshairMarkerRadius: 4
+                    crosshairMarkerRadius: 4,
+                    lastValueVisible: true,
+                    priceLineVisible: true
                 });
                 this.mainSeries.setData(candles.map(c => ({ time: c.time, value: c.close })));
             } else {
@@ -475,7 +506,9 @@ class ChartEngine {
                     borderVisible: false,
                     wickUpColor: '#10b981',
                     wickDownColor: '#ef4444',
-                    priceFormat
+                    priceFormat,
+                    lastValueVisible: true,
+                    priceLineVisible: true
                 });
                 this.mainSeries.setData(candles.map(c => ({
                     time: c.time,
@@ -509,6 +542,7 @@ class ChartEngine {
             this._renderedLastTime = lastCandle.time;
             this._renderedLength = candles.length;
             this._renderedIsUp = isUp;
+            this._renderOhlcHud(lastCandle, false);
         } catch (err) {
             console.warn('Lightweight Charts render error:', err);
         } finally {
@@ -521,10 +555,6 @@ class ChartEngine {
     }
 
     destroy() {
-        if (this._clearHoverTimeout) {
-            clearTimeout(this._clearHoverTimeout);
-            this._clearHoverTimeout = null;
-        }
         if (this._windowResizeHandler) {
             window.removeEventListener('resize', this._windowResizeHandler);
             this._windowResizeHandler = null;
@@ -553,7 +583,8 @@ class ChartEngine {
         this._renderedLength = 0;
         this._renderedIsUp = null;
         this._volumeByTime.clear();
-        this._clearHoverMarker();
+        this._candleByTime.clear();
+        this._latestCandle = null;
     }
 }
 

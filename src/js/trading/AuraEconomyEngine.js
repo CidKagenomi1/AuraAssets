@@ -32,18 +32,20 @@ class AuraEconomyEngine {
 
         // 1. Initialize 100 Stocks
         for (const [sym, stock] of Object.entries(stocksData)) {
-            if (this.assets[sym]) continue;
+            const key = String(sym).toUpperCase();
+            if (this.assets[key]) continue;
             const basePrice = Number(stock.basePrice || stock.price || 100);
-            const totalSupply = this._calculateStockSupply(sym, basePrice, stock.sector);
+            const totalSupply = this._calculateStockSupply(key, basePrice, stock.sector);
             const initialFloat = 0.40; // 40% free float available at AuraAssets Treasury
             const defaultAvailable = Math.round(totalSupply * initialFloat);
 
-            const saved = savedState[sym] || {};
-            const availableSupply = typeof saved.availableSupply === 'number' ? saved.availableSupply : defaultAvailable;
-            const soldSupply = typeof saved.soldSupply === 'number' ? saved.soldSupply : (defaultAvailable - availableSupply);
+            const saved = savedState[key] || savedState[sym] || {};
+            const hasValidSupply = typeof saved.availableSupply === 'number' && Number.isFinite(saved.availableSupply) && saved.availableSupply >= 0;
+            const availableSupply = hasValidSupply ? saved.availableSupply : defaultAvailable;
+            const soldSupply = typeof saved.soldSupply === 'number' && Number.isFinite(saved.soldSupply) ? saved.soldSupply : (defaultAvailable - availableSupply);
             const currentPrice = Number(saved.price || stock.price || basePrice);
 
-            this.assets[sym] = {
+            this.assets[key] = {
                 symbol: sym,
                 name: stock.name || sym,
                 type: 'stock',
@@ -61,18 +63,20 @@ class AuraEconomyEngine {
 
         // 2. Initialize 102 Cryptos
         for (const [sym, crypto] of Object.entries(cryptosData)) {
-            if (this.assets[sym]) continue;
+            const key = String(sym).toUpperCase();
+            if (this.assets[key]) continue;
             const basePrice = Number(crypto.basePrice || crypto.price || 1);
-            const totalSupply = this._calculateCryptoSupply(sym, basePrice, crypto.sector);
+            const totalSupply = this._calculateCryptoSupply(key, basePrice, crypto.sector);
             const initialFloat = 0.50; // 50% free float for crypto
             const defaultAvailable = Math.round(totalSupply * initialFloat);
 
-            const saved = savedState[sym] || {};
-            const availableSupply = typeof saved.availableSupply === 'number' ? saved.availableSupply : defaultAvailable;
-            const soldSupply = typeof saved.soldSupply === 'number' ? saved.soldSupply : (defaultAvailable - availableSupply);
+            const saved = savedState[key] || savedState[sym] || {};
+            const hasValidSupply = typeof saved.availableSupply === 'number' && Number.isFinite(saved.availableSupply) && saved.availableSupply >= 0;
+            const availableSupply = hasValidSupply ? saved.availableSupply : defaultAvailable;
+            const soldSupply = typeof saved.soldSupply === 'number' && Number.isFinite(saved.soldSupply) ? saved.soldSupply : (defaultAvailable - availableSupply);
             const currentPrice = Number(saved.price || crypto.price || basePrice);
 
-            this.assets[sym] = {
+            this.assets[key] = {
                 symbol: sym,
                 name: crypto.name || sym,
                 type: 'crypto',
@@ -172,7 +176,7 @@ class AuraEconomyEngine {
     getAsset(symbol) {
         if (!symbol) return null;
         const clean = String(symbol).toUpperCase();
-        return this.assets[clean] || null;
+        return this.assets[clean] || this.assets[symbol] || null;
     }
 
     /**

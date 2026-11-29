@@ -94,42 +94,39 @@ class TradingPage {
     this._lastPrice = asset.price;
 
     const tradingPageHTML = `
-      <div id="trading-page" class="trading-page" style="position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg-main); z-index: 1000; overflow: hidden; border-radius: 0;">
+      <div id="trading-page" class="trading-page" style="position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg-root); z-index: 1000; overflow: hidden; border-radius: 0;">
 
         <!-- ══ TOP ASSET HEADER (IDENTITAS SAHAM / TOKEN DI ATAS CHART) ════════════════ -->
         <div class="trading-top-asset-header">
           <div class="asset-info-left">
-            <button id="btn-search-asset-topbar" class="btn-back" style="height: 38px; display: flex; align-items: center; gap: 0.45rem; padding: 0 0.75rem; background: rgba(255, 255, 255, 0.05); border: 1px solid var(--border-color); border-radius: var(--radius-md); color: var(--text-main); font-size: 0.95rem; font-weight: 700; cursor: pointer; transition: all var(--transition); flex-shrink: 0;" title="Cari Aset (Pindah Chart)">
-              <span style="font-size: 1.25rem;">${this.assetType === 'stock' ? stockMarket.getStockIcon(asset.sector) : asset.icon}</span>
-              <span style="font-weight: 800;">${this.currentAsset}</span>
-              <span style="opacity: 0.6; display: inline-flex; align-items: center; margin-left: 2px;">${Icons.chevronDown(12)}</span>
+            <button id="btn-search-asset-topbar" class="btn-back trading-asset-switcher" title="Cari Aset (Pindah Chart)">
+              <span class="asset-switcher-icon">${this.assetType === 'stock' ? stockMarket.getStockIcon(asset.sector) : asset.icon}</span>
+              <span class="asset-switcher-symbol">${this.currentAsset}</span>
+              <span class="asset-switcher-caret">${Icons.chevronDown(12)}</span>
             </button>
-            <div style="display: flex; flex-direction: column; min-width: 0; overflow: hidden;">
-              <span style="font-size: 0.85rem; font-weight: 700; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 125px;">${asset.name}</span>
-              <span style="font-size: 0.66rem; font-weight: 600; color: var(--accent-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 125px;" title="${asset.category || asset.sector || ''}">
+            <div class="asset-identity-meta">
+              <span class="asset-name-text" title="${asset.name}">${asset.name}</span>
+              <span class="asset-category-text" title="${asset.category || asset.sector || ''}">
                 ${asset.category || asset.sector || (this.assetType === 'stock' ? 'Equities' : 'Crypto')}
               </span>
             </div>
           </div>
 
           <div class="asset-price-right">
-            <button type="button" id="btn-trading-alert" class="btn-trading-alert ${hasAlert ? 'has-alert' : ''}" aria-label="Atur Alert Harga" title="Atur Alert Harga Target">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
-              <span class="alert-active-dot" style="display: ${hasAlert ? 'block' : 'none'};"></span>
-            </button>
-            <button type="button" id="btn-trading-watchlist" class="btn-trading-watchlist ${favActive ? 'active' : ''}" aria-label="${favActive ? 'Hapus dari Watchlist' : 'Tambah ke Watchlist'}" title="${favActive ? 'Hapus dari Watchlist' : 'Tambah ke Watchlist'}">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="${favActive ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-            </button>
-            <div style="display: flex; flex-direction: column; align-items: flex-end; flex-shrink: 0; min-width: max-content;">
-              <div id="strip-price" style="font-size: 1.15rem; font-weight: 800; color: #ffffff; letter-spacing: -0.02em; white-space: nowrap;">
+            <div class="trading-header-actions">
+              <button type="button" id="btn-trading-alert" class="btn-trading-alert ${hasAlert ? 'has-alert' : ''}" aria-label="Atur Alert Harga" title="Atur Alert Harga Target">
+                ${Icons.bell(16)}
+                <span class="alert-active-dot" style="display: ${hasAlert ? 'block' : 'none'};"></span>
+              </button>
+              <button type="button" id="btn-trading-watchlist" class="btn-trading-watchlist ${favActive ? 'active' : ''}" aria-label="${favActive ? 'Hapus dari Watchlist' : 'Tambah ke Watchlist'}" title="${favActive ? 'Hapus dari Watchlist' : 'Tambah ke Watchlist'}">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="${favActive ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+              </button>
+            </div>
+            <div class="trading-header-price-block">
+              <div id="strip-price" class="trading-header-price">
                 ${this.formatPrice(asset.price)}
               </div>
-              <div id="strip-change" style="
-                font-size: 0.72rem;
-                font-weight: 700;
-                padding: 1px 6px;
-                border-radius: 4px;
-                white-space: nowrap;
+              <div id="strip-change" class="trading-header-change" style="
                 background: ${(asset.change || 0) >= 0 ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.15)'};
                 color: ${(asset.change || 0) >= 0 ? '#10b981' : '#ef4444'};
               ">
@@ -145,62 +142,53 @@ class TradingPage {
           <!-- LEFT COLUMN: CHART & TRADE HISTORY -->
           <div class="trading-left-col">
             
-            <!-- Professional Trading Chart Card with Strict Overflow Containment -->
-            <div class="trading-chart-card" style="
-              background:
-                linear-gradient(rgba(255,255,255,0.02) 1px, transparent 1px),
-                linear-gradient(90deg, rgba(255,255,255,0.02) 1px, transparent 1px),
-                rgba(0,0,0,0.25);
-              background-size: 40px 40px;
-              border: 1px solid var(--border-color);
-              border-radius: var(--radius-lg);
-              padding: 1.15rem;
-              margin-bottom: 1rem;
-              box-shadow: 0 10px 30px rgba(0,0,0,0.3);
-              width: 100%;
-              max-width: 100%;
-              box-sizing: border-box;
-              overflow: hidden;
-            ">
-              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.85rem; flex-wrap: wrap; gap: 0.5rem;">
-                <div style="display: flex; align-items: center; gap: 0.65rem; flex-wrap: wrap;">
-                  <div style="font-size: 0.8rem; font-weight: 800; color: white; text-transform: uppercase; letter-spacing: 0.05em; display: flex; align-items: center; gap: 6px;">
-                    <span style="color: var(--accent-primary); display: inline-flex; align-items: center;">${Icons.chart(16, 'var(--accent-primary)')}</span> Grafik Pasar Interaktif
-                  </div>
-                  <!-- Touch / Hover Price Marker Info -->
-                  <div id="chart-hover-marker-info" style="display: none; align-items: center; gap: 6px; background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 6px; padding: 2px 8px; font-size: 0.72rem;">
-                    <span id="chart-hover-time" style="color: var(--text-muted);">--:--</span>
-                    <span id="chart-hover-price" style="font-weight: 800; color: #10b981;">$ --</span>
+            <!-- Professional Trading Chart Card -->
+            <div class="trading-chart-card">
+              <div class="trading-chart-toolbar">
+                <div class="trading-chart-toolbar-left">
+                  <div class="trading-timeframe-toggle" role="group" aria-label="Pilih Timeframe Grafik">
+                    <button type="button" class="btn-timeframe ${this.activeTimeframe === '1h' ? 'active' : ''}" data-tf="1h" title="Timeframe 1 Jam">1H</button>
+                    <button type="button" class="btn-timeframe ${this.activeTimeframe === '1d' ? 'active' : ''}" data-tf="1d" title="Timeframe 1 Hari">1D</button>
+                    <button type="button" class="btn-timeframe ${this.activeTimeframe === '1w' ? 'active' : ''}" data-tf="1w" title="Timeframe 1 Minggu">1W</button>
+                    <button type="button" class="btn-timeframe ${this.activeTimeframe === '1m' ? 'active' : ''}" data-tf="1m" title="Timeframe 1 Bulan">1M</button>
                   </div>
                 </div>
 
-                <div style="display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap;">
-                   <!-- Timeframe Toggle: 1h, 1d, 1w, 1m -->
-                   <div class="trading-timeframe-toggle" style="display: flex; background: rgba(0,0,0,0.3); padding: 2px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.08); gap: 2px;">
-                     <button class="btn-timeframe ${this.activeTimeframe === '1h' ? 'active' : ''}" data-tf="1h" title="Timeframe 1 Jam">1h</button>
-                     <button class="btn-timeframe ${this.activeTimeframe === '1d' ? 'active' : ''}" data-tf="1d" title="Timeframe 1 Hari">1d</button>
-                     <button class="btn-timeframe ${this.activeTimeframe === '1w' ? 'active' : ''}" data-tf="1w" title="Timeframe 1 Minggu">1w</button>
-                     <button class="btn-timeframe ${this.activeTimeframe === '1m' ? 'active' : ''}" data-tf="1m" title="Timeframe 1 Bulan">1m</button>
-                   </div>
+                <div class="trading-chart-toolbar-right">
+                  <div class="trading-chart-type-toggle" role="group" aria-label="Pilih Tipe Grafik">
+                    <button type="button" id="btn-chart-type-line" class="btn-chart-type active" title="Grafik Area / Garis">
+                      ${Icons.chart(13)}<span>Area</span>
+                    </button>
+                    <button type="button" id="btn-chart-type-candle" class="btn-chart-type" title="Grafik Candlestick (OHLC)">
+                      ${Icons.candle(13)}<span>Candle</span>
+                    </button>
+                  </div>
 
-                   <!-- Chart Type Switcher: Line vs Candle -->
-                   <div class="trading-chart-type-toggle" style="display: flex; background: rgba(0,0,0,0.3); padding: 2px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.08); gap: 2px;">
-                     <button id="btn-chart-type-line" class="btn-chart-type active" title="Tampilkan Grafik Garis (Line Chart)" style="display: inline-flex; align-items: center; gap: 4px;">
-                       ${Icons.activity(14)} Line
-                     </button>
-                     <button id="btn-chart-type-candle" class="btn-chart-type" title="Tampilkan Grafik Lilin (Candlestick Chart)" style="display: inline-flex; align-items: center; gap: 4px;">
-                       ${Icons.candle(14)} Candle
-                     </button>
-                   </div>
+                  <button type="button" id="btn-toggle-volume" class="trading-chart-tool-btn" title="Tampilkan / Sembunyikan Volume">
+                    ${Icons.volume(13)}<span>Vol</span>
+                  </button>
 
-                   <!-- Optional Volume indicator toggle -->
-                   <button id="btn-toggle-volume" title="Toggle Indikator Volume Pasar" style="display: inline-flex; align-items: center; gap: 4px;">
-                     ${Icons.volume(14)} Volume
-                   </button>
+                  <button type="button" id="btn-chart-fit" class="trading-chart-tool-btn trading-chart-fit-btn" title="Reset Zoom / Fit Grafik" aria-label="Reset tampilan grafik">
+                    ${Icons.refresh(13)}
+                  </button>
                 </div>
               </div>
-              <div id="trading-chart-container" style="height: clamp(320px, 46vh, 420px); width: 100%; max-width: 100%; min-width: 0; overflow: hidden; position: relative;">
-                <!-- Plotly Chart injected here -->
+
+              <div class="trading-chart-stage">
+                <div id="chart-ohlc-hud" class="chart-ohlc-hud" aria-live="polite"></div>
+                <div id="trading-chart-container">
+                  <!-- TradingView Lightweight Charts injected here -->
+                </div>
+              </div>
+
+              <div class="trading-chart-footer">
+                <span class="trading-chart-hint">
+                  <span class="trading-chart-hint-dot"></span>
+                  Scroll / Pinch untuk Zoom &bull; Geser untuk Pan
+                </span>
+                <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer" class="trading-tv-credit">
+                  Chart by TradingView
+                </a>
               </div>
             </div>
 
@@ -631,17 +619,10 @@ class TradingPage {
     this.activeTimeframe = tf;
 
     document.querySelectorAll('.btn-timeframe').forEach(btn => {
-      if (btn.dataset.tf === tf) {
-        btn.classList.add('active');
-        btn.style.background = 'var(--accent-primary)';
-        btn.style.color = '#000';
-        btn.style.fontWeight = '800';
-      } else {
-        btn.classList.remove('active');
-        btn.style.background = 'transparent';
-        btn.style.color = 'var(--text-muted)';
-        btn.style.fontWeight = '700';
-      }
+      btn.classList.toggle('active', btn.dataset.tf === tf);
+      btn.style.background = '';
+      btn.style.color = '';
+      btn.style.fontWeight = '';
     });
 
     this.updateChartData();
@@ -687,26 +668,17 @@ class TradingPage {
     window.addEventListener('priceAlertsUpdated', this._onPriceAlertsUpdated);
 
     // Mobile sticky quick Buy / Sell bar
-    const focusOrderSide = (side) => {
-      const targetTab = document.querySelector(`.order-tab-btn[data-side="${side}"]`);
-      if (targetTab) targetTab.click();
-      const orderContainer = document.getElementById('trading-order-panel-container');
-      if (orderContainer) {
-        orderContainer.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const triggerQuickFooterOrder = (side) => {
+      const currentSide = document.querySelector('.order-tab-btn.active')?.dataset.side || 'buy';
+      if (currentSide !== side) {
+        const targetTab = document.querySelector(`.order-tab-btn[data-side="${side}"]`);
+        if (targetTab) targetTab.click();
       }
-      const orderCard = document.querySelector('.order-form-card');
-      if (orderCard) {
-        orderCard.style.boxShadow = side === 'buy'
-          ? '0 0 0 2px rgba(16, 185, 129, 0.55), 0 12px 32px rgba(0, 0, 0, 0.4)'
-          : '0 0 0 2px rgba(239, 68, 68, 0.55), 0 12px 32px rgba(0, 0, 0, 0.4)';
-        setTimeout(() => {
-          orderCard.style.boxShadow = '';
-        }, 900);
-      }
+      document.getElementById('execute-order')?.click();
     };
 
-    document.getElementById('btn-mobile-quick-buy')?.addEventListener('click', () => focusOrderSide('buy'));
-    document.getElementById('btn-mobile-quick-sell')?.addEventListener('click', () => focusOrderSide('sell'));
+    document.getElementById('btn-mobile-quick-buy')?.addEventListener('click', () => triggerQuickFooterOrder('buy'));
+    document.getElementById('btn-mobile-quick-sell')?.addEventListener('click', () => triggerQuickFooterOrder('sell'));
 
     // Timeframe selector (1h, 1d, 1w, 1m)
     document.querySelectorAll('.btn-timeframe').forEach(btn => {
@@ -729,6 +701,11 @@ class TradingPage {
     // Toggle Volume indicator
     document.getElementById('btn-toggle-volume')?.addEventListener('click', () => {
       if (this.chart) this.chart.toggleVolume();
+    });
+
+    // Reset Zoom / Fit Chart
+    document.getElementById('btn-chart-fit')?.addEventListener('click', () => {
+      if (this.chart) this.chart.fitContent();
     });
 
     // Bind Order Panel events
@@ -985,10 +962,13 @@ class TradingPage {
 
   // Formatting utilities
   formatPrice(price) {
-    if (price === undefined || price === null || isNaN(price)) return '$ 0';
-    if (price >= 1000) return '$ ' + new Intl.NumberFormat('en-US').format(Math.round(price));
-    if (price >= 1) return '$ ' + Number(price).toFixed(2);
-    return '$ ' + Number(price).toFixed(4);
+    const num = Number(price);
+    if (price === undefined || price === null || !Number.isFinite(num) || num <= 0) return '$ 0';
+    if (num >= 1000) return '$ ' + new Intl.NumberFormat('en-US').format(Math.round(num));
+    if (num >= 1) return '$ ' + num.toFixed(2);
+    if (num >= 0.01) return '$ ' + num.toFixed(4);
+    if (num < 0.0001) return '$ ' + num.toFixed(7);
+    return '$ ' + num.toFixed(6);
   }
 
   formatVolume(vol) {

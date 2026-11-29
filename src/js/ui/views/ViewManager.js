@@ -171,6 +171,12 @@ export class ViewManager {
   }
 
   switchView(view) {
+    // Close trading terminal first if open (even when re-selecting the underlying view like 'market')
+    if (document.getElementById('trading-page') || tradingPage?.currentAsset) {
+      if (typeof tradingPage !== 'undefined' && tradingPage.close) {
+        tradingPage.close();
+      }
+    }
     if (this.currentView === view && view !== 'dynamic') return;
     const prevView = this.currentView;
 

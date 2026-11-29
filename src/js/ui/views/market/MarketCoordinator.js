@@ -172,7 +172,7 @@ export class MarketCoordinator {
               </span>
               <div style="font-weight: 600; margin-top: 4px;">${o.symbol}</div>
               <div style="font-size: 11px; color: var(--text-muted);">
-                ${o.shares ? `${o.shares} lot` : `$ ${financeManager.formatCurrency(o.amountIDR || 0, true)}`}
+                ${o.shares ? `${o.shares} lot` : `$ ${financeManager.formatCurrency(o.amountUSD ?? o.amountIDR ?? 0, true)}`}
               </div>
             </div>
             <button class="btn btn-sm btn-danger cancel-order-btn" data-order-id="${o.id}" data-type="${o.shares ? 'stock' : 'crypto'}">
