@@ -5,6 +5,7 @@ import {
     authSignUp,
     authSignIn,
     authSignOut,
+    ensureCloudAuthSession,
     isCloudConfigured,
     getCloudAccounts
 } from './SupabaseClient.js';
@@ -283,6 +284,53 @@ class GameState {
         } catch (e) {
             console.error('Failed to save game:', e);
             return false;
+        }
+    }
+
+    /**
+     * Immediately persist state locally and await Supabase cloud synchronization (bypasses 5s throttle).
+     */
+    async forceSave(syncCloud = true) {
+        if (this.saveTimeout) {
+            clearTimeout(this.saveTimeout);
+            this.saveTimeout = null;
+        }
+        if (!this.currentUser) {
+            return { local: false, cloud: false, error: new Error('Belum ada akun yang login.') };
+        }
+
+        const now = Date.now();
+        const lowerUser = this.currentUser.toLowerCase();
+        this._lastSaveTime = now;
+        this.state.lastSavedAt = now;
+
+        try {
+            localStorage.setItem(`businessTycoon_save_${lowerUser}`, JSON.stringify(this.state));
+        } catch (e) {
+            console.error('Failed to save game locally:', e);
+            return { local: false, cloud: false, error: e };
+        }
+
+        if (!syncCloud || !isCloudConfigured) {
+            return { local: true, cloud: false, error: null };
+        }
+
+        try {
+            const accounts = this.getAccounts();
+            const localAcc = accounts[lowerUser];
+            const sessionRes = await ensureCloudAuthSession(this.currentUser, localAcc?.password || '');
+            if (sessionRes.error || !sessionRes.user) {
+                return { local: true, cloud: false, error: sessionRes.error };
+            }
+
+            const synced = await savePlayerToCloud(this.currentUser, this.state, this.getNetWorth());
+            return {
+                local: true,
+                cloud: Boolean(synced),
+                error: synced ? null : new Error('Gagal menyinkronkan saldo ke server cloud.')
+            };
+        } catch (err) {
+            return { local: true, cloud: false, error: err };
         }
     }
 

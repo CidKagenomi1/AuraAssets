@@ -2064,15 +2064,23 @@ class HomeScreen {
             document.querySelectorAll('.btn-claim-single-check').forEach(btn => {
                 btn.addEventListener('click', async (e) => {
                     e.stopPropagation();
+                    if (btn.disabled) return;
                     const checkId = btn.dataset.notifId;
+                    const originalText = btn.innerHTML;
+                    btn.disabled = true;
+                    btn.textContent = 'Mencairkan...';
+
                     const { transferManager } = await import('../finance/TransferManager.js');
-                    const success = transferManager.claimCheck(checkId, btn);
+                    const success = await transferManager.claimCheck(checkId, btn);
                     if (success) {
                         const container = document.getElementById('notif-modal-root');
                         if (container) {
                             container.innerHTML = renderNotifContent();
                             bindNotifEvents();
                         }
+                    } else {
+                        btn.disabled = false;
+                        btn.innerHTML = originalText;
                     }
                 });
             });
@@ -2104,12 +2112,21 @@ class HomeScreen {
             // Claim all checks
             document.getElementById('btn-claim-all-checks')?.addEventListener('click', async (e) => {
                 e.stopPropagation();
+                const btn = e.currentTarget;
+                if (btn.disabled) return;
+                const originalText = btn.innerHTML;
+                btn.disabled = true;
+                btn.textContent = 'Mencairkan...';
+
                 const { transferManager } = await import('../finance/TransferManager.js');
-                transferManager.claimAllChecks();
+                await transferManager.claimAllChecks();
                 const container = document.getElementById('notif-modal-root');
                 if (container) {
                     container.innerHTML = renderNotifContent();
                     bindNotifEvents();
+                } else {
+                    btn.disabled = false;
+                    btn.innerHTML = originalText;
                 }
             });
 
@@ -2174,7 +2191,26 @@ class HomeScreen {
         };
 
         const modalShell = `<div id="notif-modal-root">${renderNotifContent()}</div>`;
-        ui.showModal({ title: '🔔 Notifikasi & Cek Hadiah', content: modalShell, onShow: bindNotifEvents });
+        ui.showModal({
+            title: '🔔 Notifikasi & Cek Hadiah',
+            content: modalShell,
+            onShow: () => {
+                bindNotifEvents();
+                // Sync latest cloud transfers whenever the notification inbox is opened
+                import('../finance/TransferManager.js').then(async ({ transferManager }) => {
+                    const updated = await transferManager.checkPendingInbox();
+                    if (updated) {
+                        gameState.set('unreadNotificationsCount', 0);
+                        ui.updateNotificationBadge();
+                        const container = document.getElementById('notif-modal-root');
+                        if (container) {
+                            container.innerHTML = renderNotifContent();
+                            bindNotifEvents();
+                        }
+                    }
+                }).catch(() => {});
+            }
+        });
     }
 
     showDonateModal() {

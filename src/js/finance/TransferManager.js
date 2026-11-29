@@ -7,7 +7,12 @@
 import gameState from '../core/GameState.js';
 import financeManager from './FinanceManager.js';
 import ui from '../ui/UIManager.js';
-import { supabase } from '../core/SupabaseClient.js';
+import {
+    supabase,
+    isCloudConfigured,
+    ensureCloudAuthSession,
+    getCloudAccounts
+} from '../core/SupabaseClient.js';
 import { createFloatingText } from '../ui/Animations.js';
 import { escapeHtml } from '../core/SecurityUtils.js';
 
@@ -15,11 +20,121 @@ class TransferManager {
     constructor() {
         this.channel = null;
         this.isListening = false;
+        this.currentUserId = null;
+        this._authListenerBound = false;
     }
 
     init() {
         this.initRealtime();
-        this.checkPendingInbox();
+        this.refreshCloudSessionAndInbox();
+
+        if (!this._authListenerBound) {
+            this._authListenerBound = true;
+            gameState.on('login', () => {
+                this.refreshCloudSessionAndInbox();
+            });
+        }
+    }
+
+    async refreshCloudSessionAndInbox() {
+        if (isCloudConfigured && supabase && gameState.currentUser) {
+            try {
+                const lower = gameState.currentUser.toLowerCase();
+                const acc = gameState.getAccounts()?.[lower];
+                const { user } = await ensureCloudAuthSession(gameState.currentUser, acc?.password || '');
+                this.currentUserId = user?.id || null;
+            } catch (e) {}
+        }
+        await this.checkPendingInbox();
+    }
+
+    /**
+     * Format Supabase/Postgres RPC error messages into user-friendly Indonesian messages
+     */
+    _formatRpcError(err) {
+        const raw = String(err?.message || err || 'Terjadi kesalahan pada server transfer.');
+        if (raw.includes('Could not find the function') || raw.includes('does not exist')) {
+            return 'Fungsi transfer di database Supabase belum terpasang. Jalankan migrasi 010_atomic_p2p_transfers.sql di Supabase SQL Editor terlebih dahulu.';
+        }
+        const prefixes = [
+            'AUTH_REQUIRED:',
+            'INVALID_RECIPIENT:',
+            'INVALID_AMOUNT:',
+            'SENDER_NOT_SYNCED:',
+            'RECIPIENT_NOT_FOUND:',
+            'SELF_TRANSFER:',
+            'INSUFFICIENT_BALANCE:',
+            'TRANSFER_NOT_FOUND:'
+        ];
+        for (const p of prefixes) {
+            const idx = raw.indexOf(p);
+            if (idx !== -1) {
+                return raw.slice(idx + p.length).trim();
+            }
+        }
+        return raw;
+    }
+
+    /**
+     * Verify online status, active Supabase Auth session, and force-sync latest balance to cloud.
+     */
+    async _ensureReadyForCloudAction() {
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+            throw new Error('Anda sedang offline! Sambungkan koneksi internet untuk melanjutkan transaksi.');
+        }
+        if (!isCloudConfigured || !supabase) {
+            throw new Error('Koneksi cloud Supabase belum dikonfigurasi.');
+        }
+
+        const lower = (gameState.currentUser || '').toLowerCase();
+        const acc = gameState.getAccounts()?.[lower];
+        const sessionRes = await ensureCloudAuthSession(gameState.currentUser || '', acc?.password || '');
+        if (sessionRes.error || !sessionRes.user) {
+            throw sessionRes.error || new Error('Sesi login cloud tidak aktif. Silakan logout lalu login ulang.');
+        }
+        this.currentUserId = sessionRes.user.id;
+
+        const syncRes = await gameState.forceSave(true);
+        if (!syncRes.cloud) {
+            throw syncRes.error || new Error('Gagal menyinkronkan profil Anda ke cloud sebelum transaksi.');
+        }
+
+        return sessionRes.user;
+    }
+
+    /**
+     * Search valid recipient players in cloud database
+     */
+    async findRecipients(query = '') {
+        if (!isCloudConfigured || !supabase) return [];
+        const cleanQuery = String(query || '').trim().replace(/^@+/, '');
+
+        try {
+            const { data, error } = await supabase.rpc('find_transfer_recipients', {
+                p_query: cleanQuery
+            });
+            if (!error && Array.isArray(data)) {
+                return data;
+            }
+        } catch (e) {}
+
+        // Fallback to public_leaderboard view if RPC 010 hasn't been applied yet
+        try {
+            const accounts = await getCloudAccounts();
+            const currentLower = this.getCurrentUsername().toLowerCase();
+            const qLower = cleanQuery.toLowerCase();
+            return (accounts || [])
+                .filter(a => {
+                    const u = (a.username || '').toLowerCase();
+                    const d = (a.display_name || '').toLowerCase();
+                    if (u === currentLower || d === currentLower) return false;
+                    if (!qLower) return true;
+                    return u.includes(qLower) || d.includes(qLower);
+                })
+                .slice(0, 10);
+        } catch (e) {
+            return [];
+        }
     }
 
     /**
@@ -46,18 +161,27 @@ class TransferManager {
                     this.handleIncomingWhaleTrade(payload);
                 })
                 .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'player_transfers' }, (payload) => {
-                    if (payload?.new) {
+                    if (payload?.new && !payload.new.claimed) {
                         const data = payload.new;
                         this.handleIncomingTransfer({
                             id: data.id,
                             from: data.from_user,
                             to: data.to_user,
+                            from_player_id: data.from_player_id,
+                            to_player_id: data.to_player_id,
                             amount: Number(data.amount),
                             adminFee: Number(data.admin_fee || 0),
                             totalDeduction: Number(data.total_deduction || data.amount),
                             note: data.note || '',
-                            gameDate: data.game_date
+                            gameDate: data.game_date,
+                            claimed: Boolean(data.claimed)
                         });
+                    }
+                })
+                .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'player_transfers' }, (payload) => {
+                    const data = payload?.new;
+                    if (data?.id && data.claimed) {
+                        this._markLocalNotificationClaimed(data.id, data.claimed_at);
                     }
                 })
                 .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'community_donations' }, (payload) => {
@@ -85,6 +209,26 @@ class TransferManager {
         }
     }
 
+    _markLocalNotificationClaimed(transferId, claimedAt = null) {
+        const notifs = gameState.get('notifications') || [];
+        let changed = false;
+        const updated = notifs.map(n => {
+            if (n.id === transferId && !n.rewardClaimed) {
+                changed = true;
+                return {
+                    ...n,
+                    rewardClaimed: true,
+                    claimedAt: claimedAt ? new Date(claimedAt).getTime() : Date.now()
+                };
+            }
+            return n;
+        });
+        if (changed) {
+            gameState.set('notifications', updated);
+        }
+        return changed;
+    }
+
     getCurrentUsername() {
         const raw = (gameState.currentUser || gameState.get('player.name') || 'Pemain').trim();
         return raw.replace(/^@+/, '');
@@ -100,7 +244,7 @@ class TransferManager {
     }
 
     /**
-     * Send targeted P2P Transfer to a specific player
+     * Send targeted P2P Transfer to a specific player (atomic server-first execution)
      */
     async sendTransfer({ toUsername, amount, note = '' }) {
         if (typeof navigator !== 'undefined' && !navigator.onLine) {
@@ -115,7 +259,7 @@ class TransferManager {
             throw new Error('Masukkan username pemain tujuan!');
         }
 
-        if (target.toLowerCase() === sender.toLowerCase()) {
+        if (target.toLowerCase() === sender.toLowerCase() || (gameState.currentUser && target.toLowerCase() === gameState.currentUser.toLowerCase())) {
             throw new Error('Anda tidak dapat mentransfer dana ke akun Anda sendiri!');
         }
 
@@ -131,34 +275,69 @@ class TransferManager {
             throw new Error(`Saldo tidak mencukupi! Diperlukan $ ${financeManager.formatCurrency(totalDeduction)} (Transfer: $ ${financeManager.formatCurrency(numAmount)} + Biaya Admin: $ ${financeManager.formatCurrency(adminFee)}). Saldo kas Anda saat ini: $ ${financeManager.formatCurrency(balance)}`);
         }
 
-        // Deduct sender's balance (Transfer Amount + Admin Fee)
-        financeManager.addExpense(
-            totalDeduction,
-            'Transfer',
-            `Transfer ke @${target} ($ ${financeManager.formatCurrency(numAmount)} + Biaya Admin $ ${financeManager.formatCurrency(adminFee)})${note ? ' — ' + note : ''}`
-        );
-
-        const transferId = 'trf_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6);
-        const timestamp = Date.now();
         const gameTime = {
             day: gameState.get('gameTime.day') || new Date().getUTCDate(),
             month: gameState.get('gameTime.month') || (new Date().getUTCMonth() + 1),
             year: gameState.get('gameTime.year') || new Date().getUTCFullYear()
         };
+        const gameDate = `${gameTime.day}-${gameTime.month}-${gameTime.year}`;
+        const cleanNote = note.trim();
 
-        const transferPayload = {
-            id: transferId,
-            from: sender,
-            to: target,
-            amount: numAmount,
-            adminFee: adminFee,
-            totalDeduction: totalDeduction,
-            note: note.trim(),
-            timestamp,
-            gameDate: `${gameTime.day}-${gameTime.month}-${gameTime.year}`
-        };
+        let transferPayload;
 
-        // 1. Broadcast via Supabase Realtime to online players
+        if (isCloudConfigured && supabase) {
+            // 1. Ensure authenticated cloud session & latest balance synced before RPC
+            await this._ensureReadyForCloudAction();
+
+            // 2. Execute atomic P2P transfer on Supabase first (validates recipient + deducts sender in DB)
+            const { data, error } = await supabase.rpc('execute_p2p_transfer', {
+                p_to_username: target,
+                p_amount: numAmount,
+                p_note: cleanNote,
+                p_game_date: gameDate
+            });
+
+            if (error || !data?.id) {
+                throw new Error(this._formatRpcError(error || 'Transfer gagal diproses oleh server.'));
+            }
+
+            transferPayload = {
+                id: data.id,
+                from: data.from || sender,
+                to: data.to || target,
+                from_player_id: data.from_player_id,
+                to_player_id: data.to_player_id,
+                amount: Number(data.amount ?? numAmount),
+                adminFee: Number(data.adminFee ?? adminFee),
+                totalDeduction: Number(data.totalDeduction ?? totalDeduction),
+                note: data.note ?? cleanNote,
+                timestamp: Number(data.timestamp || Date.now()),
+                gameDate: data.gameDate || gameDate
+            };
+        } else {
+            // Pure local offline fallback (only when Supabase is not configured)
+            transferPayload = {
+                id: 'trf_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
+                from: sender,
+                to: target,
+                amount: numAmount,
+                adminFee,
+                totalDeduction,
+                note: cleanNote,
+                timestamp: Date.now(),
+                gameDate
+            };
+            this.savePendingTransferForUser(target, transferPayload);
+        }
+
+        // 3. Only AFTER server commit succeeds, deduct local balance & record expense
+        financeManager.addExpense(
+            transferPayload.totalDeduction,
+            'Transfer',
+            `Transfer ke @${transferPayload.to} ($ ${financeManager.formatCurrency(transferPayload.amount)} + Biaya Admin $ ${financeManager.formatCurrency(transferPayload.adminFee)})${transferPayload.note ? ' — ' + transferPayload.note : ''}`
+        );
+
+        // 4. Optional realtime broadcast fast-path (postgres_changes already delivers to recipient)
         if (this.channel && this.isListening) {
             try {
                 this.channel.send({
@@ -167,44 +346,24 @@ class TransferManager {
                     payload: transferPayload
                 });
             } catch (err) {
-                console.warn('[TransferManager] Broadcast error:', err);
+                console.warn('[TransferManager] Broadcast notice:', err);
             }
         }
 
-        // 2. Persist in Supabase Cloud Database for persistent cross-device delivery
-        if (supabase) {
-            try {
-                await supabase.from('player_transfers').insert({
-                    id: transferId,
-                    from_user: sender,
-                    to_user: target,
-                    amount: numAmount,
-                    admin_fee: adminFee,
-                    total_deduction: totalDeduction,
-                    note: note.trim(),
-                    game_date: transferPayload.gameDate
-                });
-            } catch (dbErr) {
-                console.warn('[TransferManager] Cloud transfer insert failed:', dbErr);
-            }
-        }
-
-        // 3. Persist in local storage for target player (supports local multi-character/sessions)
-        this.savePendingTransferForUser(target, transferPayload);
-
-        // 4. Save receipt locally for sender
+        // 5. Save receipt locally for sender & force sync updated save_data (with transaction log)
         this.saveTransferReceipt(transferPayload);
+        await gameState.forceSave(true).catch(() => {});
 
-        // 5. Add sent receipt to sender's notifications
+        // 6. Add sent receipt to sender's notifications
         if (typeof ui.addNotification === 'function') {
             ui.addNotification({
                 type: 'info',
                 title: '📤 Transfer Terkirim',
-                message: `Berhasil mentransfer **$ ${financeManager.formatCurrency(numAmount)}** ke **@${target}** (Biaya Admin: $ ${financeManager.formatCurrency(adminFee)}).`,
+                message: `Berhasil mentransfer **$ ${financeManager.formatCurrency(transferPayload.amount)}** ke **@${transferPayload.to}** (Biaya Admin: $ ${financeManager.formatCurrency(transferPayload.adminFee)}).`,
                 icon: '📤'
             });
         } else {
-            ui.info(`Berhasil mentransfer $ ${financeManager.formatCurrency(numAmount)} ke @${target} (Biaya Admin: $ ${financeManager.formatCurrency(adminFee)}).`, '📤 Transfer Terkirim');
+            ui.info(`Berhasil mentransfer $ ${financeManager.formatCurrency(transferPayload.amount)} ke @${transferPayload.to} (Biaya Admin: $ ${financeManager.formatCurrency(transferPayload.adminFee)}).`, '📤 Transfer Terkirim');
         }
 
         return transferPayload;
@@ -230,31 +389,56 @@ class TransferManager {
             throw new Error(`Saldo tidak mencukupi! Saldo kas Anda: $ ${financeManager.formatCurrency(balance)}`);
         }
 
-        // Deduct donor's balance
-        financeManager.donate(numAmount, 'Kotak Donasi Komunitas', 'Donasi');
-
-        const grantId = 'cg_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6);
-        const timestamp = Date.now();
         const gameTime = {
             day: gameState.get('gameTime.day') || new Date().getUTCDate(),
             month: gameState.get('gameTime.month') || (new Date().getUTCMonth() + 1),
             year: gameState.get('gameTime.year') || new Date().getUTCFullYear()
         };
-
-        // Calculate grant reward per recipient (e.g. 10% - 25% of pool per claim, minimum $50)
+        const gameDate = `${gameTime.day}-${gameTime.month}-${gameTime.year}`;
+        const cleanNote = note.trim() || 'Semoga bermanfaat untuk akselerasi portofolio Anda!';
         const perPlayerGrant = Math.max(50, Math.round(numAmount * 0.20));
 
-        const grantPayload = {
-            id: grantId,
-            donor,
-            totalAmount: numAmount,
-            perPlayerGrant,
-            note: note.trim() || 'Semoga bermanfaat untuk akselerasi portofolio Anda!',
-            timestamp,
-            gameDate: `${gameTime.day}-${gameTime.month}-${gameTime.year}`
-        };
+        let grantPayload;
 
-        // 1. Broadcast via Supabase Realtime
+        if (isCloudConfigured && supabase) {
+            await this._ensureReadyForCloudAction();
+            const { data, error } = await supabase.rpc('send_community_donation', {
+                p_amount: numAmount,
+                p_note: cleanNote,
+                p_game_date: gameDate
+            });
+
+            if (error || !data?.id) {
+                throw new Error(this._formatRpcError(error || 'Donasi komunitas gagal diproses oleh server.'));
+            }
+
+            grantPayload = {
+                id: data.id,
+                donor: data.donor || donor,
+                totalAmount: Number(data.totalAmount ?? numAmount),
+                perPlayerGrant: Number(data.perPlayerGrant ?? perPlayerGrant),
+                note: data.note || cleanNote,
+                timestamp: Number(data.timestamp || Date.now()),
+                gameDate: data.gameDate || gameDate
+            };
+        } else {
+            grantPayload = {
+                id: 'cg_' + Date.now() + '_' + Math.random().toString(36).substr(2, 6),
+                donor,
+                totalAmount: numAmount,
+                perPlayerGrant,
+                note: cleanNote,
+                timestamp: Date.now(),
+                gameDate
+            };
+            this.savePendingCommunityGrant(grantPayload);
+        }
+
+        // Deduct donor's local balance & apply Luck buff
+        financeManager.donate(numAmount, 'Kotak Donasi Komunitas', 'Donasi');
+        await gameState.forceSave(true).catch(() => {});
+
+        // Broadcast via Supabase Realtime
         if (this.channel && this.isListening) {
             try {
                 this.channel.send({
@@ -267,25 +451,6 @@ class TransferManager {
             }
         }
 
-        // 2. Persist in Supabase Cloud Database for persistent cross-device delivery
-        if (supabase) {
-            try {
-                await supabase.from('community_donations').insert({
-                    id: grantId,
-                    donor,
-                    total_amount: numAmount,
-                    per_player_grant: perPlayerGrant,
-                    note: grantPayload.note,
-                    game_date: grantPayload.gameDate
-                });
-            } catch (dbErr) {
-                console.warn('[TransferManager] Cloud community donation insert failed:', dbErr);
-            }
-        }
-
-        // 3. Persist in global community box storage (local fallback)
-        this.savePendingCommunityGrant(grantPayload);
-
         return grantPayload;
     }
 
@@ -293,22 +458,34 @@ class TransferManager {
      * Handle incoming targeted transfer
      */
     handleIncomingTransfer(payload) {
-        if (!payload || !payload.to) return;
-        const current = this.getCurrentUsername().toLowerCase();
-        const target = String(payload.to).trim().replace(/^@+/, '').toLowerCase();
-        if (target !== current) return;
+        if (!payload || !payload.to || payload.claimed === true) return;
+
+        const targetLower = String(payload.to).trim().replace(/^@+/, '').toLowerCase();
+        const candidateNames = [
+            this.getCurrentUsername(),
+            gameState.currentUser,
+            gameState.get('player.name')
+        ]
+            .filter(Boolean)
+            .map(n => String(n).trim().replace(/^@+/, '').toLowerCase());
+
+        const idMatches = Boolean(payload.to_player_id && this.currentUserId && payload.to_player_id === this.currentUserId);
+        const nameMatches = candidateNames.includes(targetLower);
+        if (!idMatches && !nameMatches) return;
 
         // Prevent duplicate processing
         const notifs = gameState.get('notifications') || [];
         if (notifs.some(n => n.id === payload.id)) return;
 
+        const safeFrom = escapeHtml(payload.from || 'Pemain');
+        const safeNote = payload.note ? escapeHtml(payload.note) : '';
         const amountFormatted = financeManager.formatCurrency(payload.amount);
         const newNotif = {
             id: payload.id,
             type: 'bonus_check',
             subType: 'transfer',
             title: '💵 Cek Transfer Masuk',
-            message: `Anda menerima cek transfer dana tunai sebesar **+$ ${amountFormatted}** dari **@${payload.from}**!${payload.note ? `<br><em>"${payload.note}"</em>` : ''}`,
+            message: `Anda menerima cek transfer dana tunai sebesar **+$ ${amountFormatted}** dari **@${safeFrom}**!${safeNote ? `<br><em>"${safeNote}"</em>` : ''}`,
             icon: '💵',
             date: payload.gameDate || `${gameState.get('gameTime.day')}-${gameState.get('gameTime.month')}-${gameState.get('gameTime.year')}`,
             unread: true,
@@ -337,6 +514,8 @@ class TransferManager {
         try {
             import('../ui/AuraSound.js').then(m => m.default?.playClaimMoney?.());
         } catch (e) {}
+
+        return true;
     }
 
     /**
@@ -505,67 +684,103 @@ class TransferManager {
     }
 
     /**
-     * Check pending local inbox and Supabase Cloud transfers & community grants
+     * Check pending local inbox and Supabase Cloud transfers & community grants.
+     * Returns true if any new notifications or claim-status updates occurred.
      */
     async checkPendingInbox() {
         const username = this.getCurrentUsername();
-        if (!username || username === 'Pemain') return;
+        if (!username || username === 'Pemain') return false;
 
+        let changed = false;
         const lowerUser = username.toLowerCase();
         const storageKey = `aura_pending_transfers_${lowerUser}`;
 
-        // 1. Local fallback inbox check
-        try {
-            const raw = localStorage.getItem(storageKey);
-            if (raw) {
-                const list = JSON.parse(raw);
-                if (Array.isArray(list) && list.length > 0) {
-                    list.forEach(payload => {
-                        this.handleIncomingTransfer(payload);
-                    });
-                    localStorage.removeItem(storageKey);
+        // 1. Local fallback inbox check (used only when Supabase cloud is not configured)
+        if (!isCloudConfigured) {
+            try {
+                const raw = localStorage.getItem(storageKey);
+                if (raw) {
+                    const list = JSON.parse(raw);
+                    if (Array.isArray(list) && list.length > 0) {
+                        list.forEach(payload => {
+                            if (this.handleIncomingTransfer(payload)) changed = true;
+                        });
+                        localStorage.removeItem(storageKey);
+                    }
                 }
-            }
-        } catch (e) {}
+            } catch (e) {}
 
-        // Check local community grants pool
-        try {
-            const poolRaw = localStorage.getItem('aura_community_grants_pool');
-            if (poolRaw) {
-                const pool = JSON.parse(poolRaw);
-                if (Array.isArray(pool)) {
-                    pool.forEach(grant => {
-                        this.handleIncomingCommunityGrant(grant);
-                    });
+            try {
+                const poolRaw = localStorage.getItem('aura_community_grants_pool');
+                if (poolRaw) {
+                    const pool = JSON.parse(poolRaw);
+                    if (Array.isArray(pool)) {
+                        pool.forEach(grant => {
+                            this.handleIncomingCommunityGrant(grant);
+                        });
+                    }
                 }
-            }
-        } catch (e) {}
+            } catch (e) {}
+            return changed;
+        }
 
         // 2. Fetch from Supabase Cloud Database (cross-device support HP <-> Laptop)
         if (supabase) {
             try {
-                // Fetch pending unclaimed transfers directed to this player
+                if (!this.currentUserId && gameState.currentUser) {
+                    const acc = gameState.getAccounts()?.[gameState.currentUser.toLowerCase()];
+                    const { user } = await ensureCloudAuthSession(gameState.currentUser, acc?.password || '');
+                    this.currentUserId = user?.id || null;
+                }
+
+                // Fetch pending unclaimed transfers directed to this player (RLS scopes to participant rows)
                 const { data: cloudTransfers, error: trfErr } = await supabase
                     .from('player_transfers')
                     .select('*')
-                    .ilike('to_user', username)
                     .eq('claimed', false)
                     .order('created_at', { ascending: false })
-                    .limit(20);
+                    .limit(30);
 
                 if (!trfErr && Array.isArray(cloudTransfers)) {
                     cloudTransfers.forEach(data => {
-                        this.handleIncomingTransfer({
+                        if (this.currentUserId && data.from_player_id === this.currentUserId) return;
+                        const added = this.handleIncomingTransfer({
                             id: data.id,
                             from: data.from_user,
                             to: data.to_user,
+                            from_player_id: data.from_player_id,
+                            to_player_id: data.to_player_id,
                             amount: Number(data.amount),
                             adminFee: Number(data.admin_fee || 0),
                             totalDeduction: Number(data.total_deduction || data.amount),
                             note: data.note || '',
-                            gameDate: data.game_date
+                            gameDate: data.game_date,
+                            claimed: Boolean(data.claimed)
                         });
+                        if (added) changed = true;
                     });
+                }
+
+                // Reconcile local unclaimed transfer notifications that were already claimed on another device
+                const localNotifs = gameState.get('notifications') || [];
+                const localUnclaimedTransferIds = localNotifs
+                    .filter(n => n.subType === 'transfer' && n.hasReward && !n.rewardClaimed && n.id)
+                    .map(n => n.id);
+
+                if (localUnclaimedTransferIds.length > 0) {
+                    const { data: claimedRows, error: claimedErr } = await supabase
+                        .from('player_transfers')
+                        .select('id, claimed, claimed_at')
+                        .in('id', localUnclaimedTransferIds)
+                        .eq('claimed', true);
+
+                    if (!claimedErr && Array.isArray(claimedRows)) {
+                        claimedRows.forEach(row => {
+                            if (this._markLocalNotificationClaimed(row.id, row.claimed_at)) {
+                                changed = true;
+                            }
+                        });
+                    }
                 }
 
                 // Fetch recent community donations (last 10 grants)
@@ -591,6 +806,8 @@ class TransferManager {
                 console.warn('[TransferManager] Cloud checkPendingInbox error:', err);
             }
         }
+
+        return changed;
     }
 
     savePendingTransferForUser(username, payload) {
@@ -613,9 +830,9 @@ class TransferManager {
     }
 
     /**
-     * Claim a specific bonus check
+     * Claim a specific bonus check (atomic DB claim for P2P transfers)
      */
-    claimCheck(notificationId, btnEl = null) {
+    async claimCheck(notificationId, btnEl = null) {
         const notifs = gameState.get('notifications') || [];
         const notif = notifs.find(n => n.id === notificationId);
 
@@ -629,11 +846,45 @@ class TransferManager {
             return false;
         }
 
-        const amount = Math.round(Number(notif.rewardAmount) || 0);
+        let amount = Math.round(Number(notif.rewardAmount) || 0);
         if (amount <= 0) return false;
 
-        // Credit to balance
-        const category = notif.subType === 'transfer' ? 'Transfer Masuk' : 'Donasi Komunitas';
+        // For P2P transfers when cloud is configured, claim atomically in Supabase first
+        if (notif.subType === 'transfer' && isCloudConfigured && supabase) {
+            try {
+                await this._ensureReadyForCloudAction();
+                const { data, error } = await supabase.rpc('claim_transfer_check', {
+                    p_transfer_id: notificationId
+                });
+
+                if (error) {
+                    ui.error(this._formatRpcError(error));
+                    return false;
+                }
+
+                if (data?.already_claimed) {
+                    notif.rewardClaimed = true;
+                    notif.claimedAt = Date.now();
+                    gameState.set('notifications', [...notifs]);
+                    ui.info('Cek transfer ini sudah pernah dicairkan di perangkat/sesi lain.');
+                    return true;
+                }
+
+                if (!data?.ok) {
+                    ui.error('Gagal mencairkan cek transfer dari server.');
+                    return false;
+                }
+
+                if (data.amount !== undefined) {
+                    amount = Math.round(Number(data.amount) || amount);
+                }
+            } catch (err) {
+                ui.error(this._formatRpcError(err));
+                return false;
+            }
+        }
+
+        // Credit to local balance
         const description = notif.subType === 'transfer'
             ? `Pencairan Cek Transfer dari @${notif.sender}`
             : `Pencairan Cek Kotak Donasi dari @${notif.sender}`;
@@ -644,16 +895,7 @@ class TransferManager {
         notif.rewardClaimed = true;
         notif.claimedAt = Date.now();
         gameState.set('notifications', [...notifs]);
-
-        // Sync claim status with Supabase Cloud
-        if (supabase && notif.subType === 'transfer') {
-            supabase
-                .from('player_transfers')
-                .update({ claimed: true, claimed_at: new Date().toISOString() })
-                .eq('id', notificationId)
-                .then()
-                .catch(() => {});
-        }
+        await gameState.forceSave(true).catch(() => {});
 
         // Feedback sound and visual
         try {
@@ -679,9 +921,9 @@ class TransferManager {
     }
 
     /**
-     * Claim all unclaimed checks in one action
+     * Claim all unclaimed checks in one action (atomic DB claim for P2P transfers)
      */
-    claimAllChecks() {
+    async claimAllChecks() {
         const notifs = gameState.get('notifications') || [];
         const unclaimed = notifs.filter(n => n.hasReward && !n.rewardClaimed);
 
@@ -690,34 +932,76 @@ class TransferManager {
             return 0;
         }
 
+        const transferUnclaimed = unclaimed.filter(n => n.subType === 'transfer');
+        const otherUnclaimed = unclaimed.filter(n => n.subType !== 'transfer');
+
         let totalClaimed = 0;
-        unclaimed.forEach(n => {
+        let claimedCount = 0;
+
+        if (transferUnclaimed.length > 0 && isCloudConfigured && supabase) {
+            try {
+                await this._ensureReadyForCloudAction();
+                const { data, error } = await supabase.rpc('claim_all_transfer_checks');
+                if (error) {
+                    ui.error(this._formatRpcError(error));
+                    return 0;
+                }
+
+                const serverClaimedIds = new Set(Array.isArray(data?.claimedIds) ? data.claimedIds : []);
+                const serverTotal = Math.round(Number(data?.totalAmount) || 0);
+
+                transferUnclaimed.forEach(n => {
+                    // Mark claimed in UI either way (if already claimed elsewhere, server excludes it from totalAmount)
+                    n.rewardClaimed = true;
+                    n.claimedAt = Date.now();
+                    if (serverClaimedIds.has(n.id)) {
+                        claimedCount++;
+                    }
+                });
+
+                totalClaimed += serverTotal;
+            } catch (err) {
+                ui.error(this._formatRpcError(err));
+                return 0;
+            }
+        } else {
+            transferUnclaimed.forEach(n => {
+                const amt = Math.round(Number(n.rewardAmount) || 0);
+                if (amt > 0) {
+                    totalClaimed += amt;
+                    claimedCount++;
+                    n.rewardClaimed = true;
+                    n.claimedAt = Date.now();
+                }
+            });
+        }
+
+        otherUnclaimed.forEach(n => {
             const amt = Math.round(Number(n.rewardAmount) || 0);
             if (amt > 0) {
                 totalClaimed += amt;
+                claimedCount++;
                 n.rewardClaimed = true;
                 n.claimedAt = Date.now();
-
-                if (supabase && n.subType === 'transfer') {
-                    supabase.from('player_transfers').update({ claimed: true, claimed_at: new Date().toISOString() }).eq('id', n.id).then().catch(() => {});
-                }
             }
         });
+
+        gameState.set('notifications', [...notifs]);
 
         if (totalClaimed > 0) {
             financeManager.addIncome(
                 totalClaimed,
                 'Bonus',
-                `Pencairan Sekaligus ${unclaimed.length} Cek Dana Masuk`
+                `Pencairan Sekaligus ${claimedCount} Cek Dana Masuk`
             );
-            gameState.set('notifications', [...notifs]);
+            await gameState.forceSave(true).catch(() => {});
 
             try {
                 import('../ui/AuraSound.js').then(m => m.default?.playClaimMoney?.());
             } catch (e) {}
 
             ui.success(
-                `Berhasil mencairkan ${unclaimed.length} cek sekaligus dengan total +$ ${financeManager.formatCurrency(totalClaimed)} ke saldo Anda!`,
+                `Berhasil mencairkan ${claimedCount} cek sekaligus dengan total +$ ${financeManager.formatCurrency(totalClaimed)} ke saldo Anda!`,
                 '🎉 Seluruh Cek Dicairkan'
             );
 
@@ -725,6 +1009,8 @@ class TransferManager {
                 m.default.renderMilestones();
                 m.default.updateBalanceCard();
             });
+        } else {
+            ui.info('Semua cek transfer tersebut sudah pernah dicairkan sebelumnya.');
         }
 
         return totalClaimed;
@@ -746,9 +1032,13 @@ class TransferManager {
 
                 <div style="display:flex; flex-direction:column; gap:0.4rem;">
                     <label style="font-size:0.8rem; font-weight:700; color:var(--text-secondary);">👤 Username Penerima (Target Player):</label>
-                    <input type="text" id="transfer-target-username" value="${prefillUsername}" placeholder="Contoh: BudiTrader, SultanCrypto" style="
+                    <input type="text" id="transfer-target-username" value="${escapeHtml(prefillUsername)}" autocomplete="off" placeholder="Ketik username pemain terdaftar..." style="
                         width:100%; padding:0.75rem 1rem; border-radius:10px; background:rgba(255,255,255,0.05); border:1px solid var(--border-color); color:#fff; font-size:0.9rem; font-family:inherit; outline:none; transition:border-color 0.2s;
                     " onfocus="this.style.borderColor='var(--accent-primary)'" onblur="this.style.borderColor='var(--border-color)'">
+                    <div id="transfer-recipient-status" style="font-size:0.72rem; color:var(--text-muted); min-height:1rem;">
+                        ${isCloudConfigured ? '🔍 Memeriksa daftar pemain terdaftar di server...' : 'Mode lokal aktif'}
+                    </div>
+                    <div id="transfer-recipient-suggestions" style="display:flex; flex-wrap:wrap; gap:0.4rem;"></div>
                 </div>
 
                 <div style="display:flex; flex-direction:column; gap:0.4rem;">
@@ -817,6 +1107,85 @@ class TransferManager {
                 const noteInput = document.getElementById('transfer-note');
                 const submitBtn = document.getElementById('btn-submit-transfer');
                 const cancelBtn = document.getElementById('btn-cancel-transfer');
+                const statusEl = document.getElementById('transfer-recipient-status');
+                const suggestionsEl = document.getElementById('transfer-recipient-suggestions');
+
+                let lookupTimer = null;
+                let lookupSeq = 0;
+
+                const renderSuggestions = (list, queryText) => {
+                    if (!suggestionsEl || !statusEl) return;
+                    const q = String(queryText || '').trim().replace(/^@+/, '').toLowerCase();
+
+                    if (!isCloudConfigured) {
+                        statusEl.textContent = 'Mode lokal aktif (offline).';
+                        suggestionsEl.innerHTML = '';
+                        return;
+                    }
+
+                    const exactMatch = q
+                        ? list.find(p =>
+                            (p.username || '').toLowerCase() === q ||
+                            (p.display_name || '').toLowerCase() === q
+                        )
+                        : null;
+
+                    if (!q) {
+                        statusEl.style.color = 'var(--text-muted)';
+                        statusEl.textContent = list.length > 0
+                            ? 'Pilih pemain di bawah atau ketik username tujuan:'
+                            : 'Ketik username pemain tujuan (pastikan penerima sudah pernah login cloud).';
+                    } else if (q === currentSender.toLowerCase() || (gameState.currentUser && q === gameState.currentUser.toLowerCase())) {
+                        statusEl.style.color = '#ef4444';
+                        statusEl.textContent = '⚠️ Tidak dapat mentransfer ke akun Anda sendiri.';
+                    } else if (exactMatch) {
+                        const shown = escapeHtml(exactMatch.display_name || exactMatch.username);
+                        statusEl.style.color = '#10b981';
+                        statusEl.textContent = `✓ Penerima terverifikasi: @${shown}`;
+                    } else if (list.length > 0) {
+                        statusEl.style.color = '#f59e0b';
+                        statusEl.textContent = 'Pilih salah satu hasil yang cocok atau lengkapi username:';
+                    } else {
+                        statusEl.style.color = '#f59e0b';
+                        statusEl.textContent = '⚠️ Username belum terlihat di daftar pencarian server.';
+                    }
+
+                    suggestionsEl.innerHTML = list.slice(0, 5).map(p => {
+                        const uname = p.username || '';
+                        const dname = p.display_name || uname;
+                        return `
+                            <button type="button" class="btn-pick-recipient" data-username="${escapeHtml(uname)}" style="
+                                padding:4px 10px; border-radius:999px; font-size:0.72rem; font-weight:700;
+                                background:rgba(99,102,241,0.12); border:1px solid rgba(99,102,241,0.3);
+                                color:#c7d2fe; cursor:pointer; font-family:inherit; transition:all 0.15s;
+                            ">@${escapeHtml(dname)}</button>
+                        `;
+                    }).join('');
+
+                    suggestionsEl.querySelectorAll('.btn-pick-recipient').forEach(chip => {
+                        chip.addEventListener('click', () => {
+                            if (targetInput) {
+                                targetInput.value = chip.dataset.username || '';
+                                runRecipientLookup(targetInput.value);
+                                amountInput?.focus();
+                            }
+                        });
+                    });
+                };
+
+                const runRecipientLookup = async (queryText) => {
+                    if (!isCloudConfigured) return;
+                    const seq = ++lookupSeq;
+                    const list = await this.findRecipients(queryText);
+                    if (seq !== lookupSeq) return;
+                    renderSuggestions(list, queryText);
+                };
+
+                runRecipientLookup(targetInput?.value || '');
+                targetInput?.addEventListener('input', () => {
+                    clearTimeout(lookupTimer);
+                    lookupTimer = setTimeout(() => runRecipientLookup(targetInput.value), 250);
+                });
 
                 const updateSummary = () => {
                     const val = parseFloat(amountInput.value) || 0;

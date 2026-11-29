@@ -147,6 +147,70 @@ export async function getAuthSession() {
   }
 }
 
+/**
+ * Ensure there is an active Supabase Auth session for the current player.
+ * Attempts silent sign-in/sign-up only if credentials are supplied from the active local account.
+ */
+export async function ensureCloudAuthSession(username = '', password = '') {
+  if (!isCloudConfigured || !supabase) {
+    return { user: null, error: new Error('Supabase belum dikonfigurasi (.env tidak lengkap).') };
+  }
+
+  try {
+    const existingSession = await getAuthSession();
+    if (existingSession?.user) {
+      return { user: existingSession.user, error: null };
+    }
+  } catch (e) {}
+
+  if (!username || !password) {
+    return {
+      user: null,
+      error: new Error('Sesi cloud tidak aktif. Silakan logout lalu login ulang dengan username & password Anda.')
+    };
+  }
+
+  try {
+    const signInRes = await authSignIn(username, password);
+    if (signInRes?.user && signInRes?.session) {
+      return { user: signInRes.user, error: null };
+    }
+  } catch (signInErr) {
+    const msg = String(signInErr?.message || '');
+    if (msg.toLowerCase().includes('email not confirmed')) {
+      return {
+        user: null,
+        error: new Error('Email akun belum terkonfirmasi di Supabase. Matikan "Confirm email" di Supabase Auth Providers -> Email.')
+      };
+    }
+
+    // Account may have been created offline; attempt Supabase Auth registration once
+    if (msg.toLowerCase().includes('invalid login credentials')) {
+      try {
+        const signUpRes = await authSignUp(username, password);
+        if (signUpRes?.session && signUpRes?.user) {
+          return { user: signUpRes.user, error: null };
+        }
+        if (signUpRes?.user && !signUpRes?.session) {
+          return {
+            user: null,
+            error: new Error('Akun dibuat namun menunggu konfirmasi email. Matikan "Confirm email" di Supabase Dashboard -> Authentication -> Providers -> Email.')
+          };
+        }
+      } catch (signUpErr) {
+        return { user: null, error: signUpErr };
+      }
+    }
+
+    return { user: null, error: signInErr };
+  }
+
+  return {
+    user: null,
+    error: new Error('Gagal menghubungkan sesi cloud. Pastikan "Confirm email" mati di Supabase dan coba login ulang.')
+  };
+}
+
 // ==========================================
 // REALTIME MARKET EVENTS & NEWS
 // ==========================================
