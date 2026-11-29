@@ -600,14 +600,14 @@ export async function recordCloudTransaction(username, tx) {
 /**
  * Fetch public leaderboard from Supabase Cloud (safe public metrics only)
  */
-export async function getCloudAccounts() {
+export async function getCloudAccounts(limit = 20) {
   if (!isCloudConfigured || !supabase) return [];
   try {
     const { data, error } = await supabase
       .from('public_leaderboard')
-      .select('username, display_name, balance, net_worth, role, updated_at')
+      .select('player_id, username, display_name, balance, net_worth, role, updated_at')
       .order('updated_at', { ascending: false })
-      .limit(20);
+      .limit(limit);
 
     if (error) {
       return [];

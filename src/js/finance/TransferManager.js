@@ -103,38 +103,134 @@ class TransferManager {
     }
 
     /**
-     * Search valid recipient players in cloud database
+     * Format investor role slug into a human-friendly badge label
      */
-    async findRecipients(query = '') {
-        if (!isCloudConfigured || !supabase) return [];
+    _formatRoleLabel(role) {
+        const key = String(role || '').toLowerCase();
+        const labels = {
+            conservative: '🛡️ Konservatif',
+            moderate: '⚖️ Moderat',
+            aggressive: '🚀 Agresif',
+            speculator: '⚡ Spekulan',
+            pebisnis: '🏢 Pebisnis',
+            karyawan: '👔 Karyawan'
+        };
+        return labels[key] || '💼 Investor';
+    }
+
+    /**
+     * Search valid recipient players in cloud database (or local accounts when offline)
+     */
+    async findRecipients(query = '', limit = 100) {
         const cleanQuery = String(query || '').trim().replace(/^@+/, '');
+        const qLower = cleanQuery.toLowerCase();
 
-        try {
-            const { data, error } = await supabase.rpc('find_transfer_recipients', {
-                p_query: cleanQuery
-            });
-            if (!error && Array.isArray(data)) {
-                return data;
+        const selfNames = new Set(
+            [
+                this.getCurrentUsername(),
+                gameState.currentUser,
+                gameState.get('player.name')
+            ]
+                .filter(Boolean)
+                .map(n => String(n).trim().replace(/^@+/, '').toLowerCase())
+        );
+
+        const isSelf = (item) => {
+            if (!item) return true;
+            if (this.currentUserId && item.player_id && item.player_id === this.currentUserId) {
+                return true;
             }
-        } catch (e) {}
+            const u = String(item.username || '').trim().toLowerCase();
+            const d = String(item.display_name || '').trim().toLowerCase();
+            return (u && selfNames.has(u)) || (d && selfNames.has(d));
+        };
 
-        // Fallback to public_leaderboard view if RPC 010 hasn't been applied yet
-        try {
-            const accounts = await getCloudAccounts();
-            const currentLower = this.getCurrentUsername().toLowerCase();
-            const qLower = cleanQuery.toLowerCase();
-            return (accounts || [])
-                .filter(a => {
-                    const u = (a.username || '').toLowerCase();
-                    const d = (a.display_name || '').toLowerCase();
-                    if (u === currentLower || d === currentLower) return false;
-                    if (!qLower) return true;
-                    return u.includes(qLower) || d.includes(qLower);
-                })
-                .slice(0, 10);
-        } catch (e) {
-            return [];
+        const sortAndFilter = (items) => {
+            const deduped = new Map();
+            for (const raw of items) {
+                if (!raw || isSelf(raw)) continue;
+                const uKey = String(raw.username || raw.display_name || '').trim().toLowerCase();
+                if (!uKey) continue;
+                const existing = deduped.get(uKey);
+                if (!existing) {
+                    deduped.set(uKey, {
+                        player_id: raw.player_id || null,
+                        username: raw.username || raw.display_name,
+                        display_name: raw.display_name || raw.username,
+                        role: raw.role || 'investor'
+                    });
+                } else if (!existing.player_id && raw.player_id) {
+                    existing.player_id = raw.player_id;
+                    if (raw.display_name) existing.display_name = raw.display_name;
+                    if (raw.role) existing.role = raw.role;
+                }
+            }
+
+            const filtered = Array.from(deduped.values()).filter(item => {
+                if (!qLower) return true;
+                const u = item.username.toLowerCase();
+                const d = (item.display_name || '').toLowerCase();
+                return u.includes(qLower) || d.includes(qLower);
+            });
+
+            filtered.sort((a, b) => {
+                if (qLower) {
+                    const au = a.username.toLowerCase();
+                    const ad = (a.display_name || '').toLowerCase();
+                    const bu = b.username.toLowerCase();
+                    const bd = (b.display_name || '').toLowerCase();
+
+                    const aExact = au === qLower || ad === qLower ? 0 : 1;
+                    const bExact = bu === qLower || bd === qLower ? 0 : 1;
+                    if (aExact !== bExact) return aExact - bExact;
+
+                    const aPrefix = au.startsWith(qLower) || ad.startsWith(qLower) ? 0 : 1;
+                    const bPrefix = bu.startsWith(qLower) || bd.startsWith(qLower) ? 0 : 1;
+                    if (aPrefix !== bPrefix) return aPrefix - bPrefix;
+                }
+                return (a.display_name || a.username).localeCompare(b.display_name || b.username, 'id');
+            });
+
+            return filtered.slice(0, limit);
+        };
+
+        if (!isCloudConfigured || !supabase) {
+            try {
+                const localAccs = Object.values(gameState.getAccounts() || {}).map(acc => ({
+                    player_id: null,
+                    username: acc.username,
+                    display_name: acc.username,
+                    role: 'investor'
+                }));
+                return sortAndFilter(localAccs);
+            } catch (e) {
+                return [];
+            }
         }
+
+        if (!this.currentUserId && gameState.currentUser) {
+            try {
+                const lower = gameState.currentUser.toLowerCase();
+                const acc = gameState.getAccounts()?.[lower];
+                const { user } = await ensureCloudAuthSession(gameState.currentUser, acc?.password || '');
+                if (user?.id) this.currentUserId = user.id;
+            } catch (e) {}
+        }
+
+        const [rpcRes, boardRes] = await Promise.allSettled([
+            supabase.rpc('find_transfer_recipients', { p_query: cleanQuery }),
+            getCloudAccounts(limit)
+        ]);
+
+        const combined = [];
+        if (rpcRes.status === 'fulfilled' && !rpcRes.value?.error && Array.isArray(rpcRes.value?.data)) {
+            combined.push(...rpcRes.value.data);
+        }
+        if (boardRes.status === 'fulfilled' && Array.isArray(boardRes.value)) {
+            combined.push(...boardRes.value);
+        }
+
+        return sortAndFilter(combined);
     }
 
     /**
@@ -1030,15 +1126,66 @@ class TransferManager {
                     <strong style="font-size:1.05rem; color:#10b981;">$ ${financeManager.formatCurrency(balance, true)}</strong>
                 </div>
 
-                <div style="display:flex; flex-direction:column; gap:0.4rem;">
-                    <label style="font-size:0.8rem; font-weight:700; color:var(--text-secondary);">👤 Username Penerima (Target Player):</label>
-                    <input type="text" id="transfer-target-username" value="${escapeHtml(prefillUsername)}" autocomplete="off" placeholder="Ketik username pemain terdaftar..." style="
-                        width:100%; padding:0.75rem 1rem; border-radius:10px; background:rgba(255,255,255,0.05); border:1px solid var(--border-color); color:#fff; font-size:0.9rem; font-family:inherit; outline:none; transition:border-color 0.2s;
-                    " onfocus="this.style.borderColor='var(--accent-primary)'" onblur="this.style.borderColor='var(--border-color)'">
-                    <div id="transfer-recipient-status" style="font-size:0.72rem; color:var(--text-muted); min-height:1rem;">
-                        ${isCloudConfigured ? '🔍 Memeriksa daftar pemain terdaftar di server...' : 'Mode lokal aktif'}
+                <div style="display:flex; flex-direction:column; gap:0.5rem;">
+                    <label style="font-size:0.8rem; font-weight:700; color:var(--text-secondary);">👤 Cari & Pilih Penerima (Target Player):</label>
+
+                    <!-- Selected Recipient Card (shown when a valid recipient is selected) -->
+                    <div id="transfer-selected-card" style="display:none; align-items:center; justify-content:space-between; gap:0.75rem; padding:0.7rem 0.9rem; border-radius:12px; background:rgba(16,185,129,0.1); border:1px solid rgba(16,185,129,0.38);">
+                        <div style="display:flex; align-items:center; gap:0.65rem; min-width:0;">
+                            <div id="transfer-selected-avatar" style="width:36px; height:36px; border-radius:10px; background:linear-gradient(135deg, #10b981, #059669); color:#fff; font-weight:800; font-size:0.88rem; display:flex; align-items:center; justify-content:center; flex-shrink:0;">?</div>
+                            <div style="min-width:0;">
+                                <div style="display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap;">
+                                    <span id="transfer-selected-name" style="font-size:0.88rem; font-weight:800; color:#fff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">-</span>
+                                    <span style="font-size:0.65rem; font-weight:800; color:#10b981; background:rgba(16,185,129,0.16); padding:1px 7px; border-radius:999px;">✓ Terverifikasi</span>
+                                </div>
+                                <div style="display:flex; align-items:center; gap:0.45rem; font-size:0.72rem; color:var(--text-muted); margin-top:2px;">
+                                    <span id="transfer-selected-username">@-</span>
+                                    <span>•</span>
+                                    <span id="transfer-selected-role">💼 Investor</span>
+                                </div>
+                            </div>
+                        </div>
+                        <button type="button" id="btn-change-recipient" style="
+                            padding:5px 10px; border-radius:8px; background:rgba(255,255,255,0.07); border:1px solid var(--border-color);
+                            color:var(--text-secondary); font-size:0.72rem; font-weight:700; cursor:pointer; font-family:inherit; flex-shrink:0;
+                        ">Ganti</button>
                     </div>
-                    <div id="transfer-recipient-suggestions" style="display:flex; flex-wrap:wrap; gap:0.4rem;"></div>
+
+                    <!-- Search Input -->
+                    <div style="position:relative;">
+                        <span style="position:absolute; left:12px; top:50%; transform:translateY(-50%); font-size:0.9rem; opacity:0.6; pointer-events:none;">🔍</span>
+                        <input type="text" id="transfer-target-username" value="${escapeHtml(prefillUsername)}" autocomplete="off" placeholder="Cari nama atau username pemain..." style="
+                            width:100%; padding:0.75rem 2.3rem 0.75rem 2.25rem; border-radius:10px; background:rgba(255,255,255,0.05); border:1px solid var(--border-color); color:#fff; font-size:0.9rem; font-family:inherit; outline:none; transition:border-color 0.2s;
+                        " onfocus="this.style.borderColor='var(--accent-primary)'" onblur="this.style.borderColor='var(--border-color)'">
+                        <button type="button" id="btn-clear-recipient-search" title="Hapus pencarian" style="
+                            display:${prefillUsername ? 'flex' : 'none'}; position:absolute; right:8px; top:50%; transform:translateY(-50%);
+                            width:24px; height:24px; border-radius:999px; border:none; background:rgba(255,255,255,0.1);
+                            color:var(--text-muted); font-size:0.75rem; font-weight:800; cursor:pointer; align-items:center; justify-content:center;
+                        ">✕</button>
+                    </div>
+
+                    <div id="transfer-recipient-status" style="font-size:0.72rem; color:var(--text-muted); min-height:1rem;">
+                        ${isCloudConfigured ? '🔍 Memuat daftar pengguna terdaftar di server...' : 'Mode lokal aktif'}
+                    </div>
+
+                    <!-- Scrollable Directory of Registered Recipients -->
+                    <div id="transfer-recipient-directory" style="background:rgba(255,255,255,0.02); border:1px solid var(--border-color); border-radius:12px; padding:0.6rem;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.45rem; padding:0 0.2rem;">
+                            <span style="font-size:0.74rem; font-weight:800; color:var(--text-secondary); display:flex; align-items:center; gap:5px;">
+                                <span>👥 Daftar Pengguna</span>
+                                <span id="transfer-recipient-count" style="font-size:0.68rem; color:var(--text-muted); font-weight:700;">(0)</span>
+                            </span>
+                            <button type="button" id="btn-refresh-recipients" title="Muat ulang daftar pengguna" style="
+                                padding:2px 8px; border-radius:6px; background:rgba(255,255,255,0.05); border:1px solid var(--border-color);
+                                color:var(--text-muted); font-size:0.72rem; font-weight:700; cursor:pointer; font-family:inherit;
+                            ">↻ Muat Ulang</button>
+                        </div>
+                        <div id="transfer-recipient-list" style="max-height:185px; overflow-y:auto; display:flex; flex-direction:column; gap:6px; padding-right:2px;">
+                            <div style="text-align:center; padding:1rem 0.5rem; font-size:0.76rem; color:var(--text-muted);">
+                                Memuat daftar pemain...
+                            </div>
+                        </div>
+                    </div>
                 </div>
 
                 <div style="display:flex; flex-direction:column; gap:0.4rem;">
@@ -1108,19 +1255,66 @@ class TransferManager {
                 const submitBtn = document.getElementById('btn-submit-transfer');
                 const cancelBtn = document.getElementById('btn-cancel-transfer');
                 const statusEl = document.getElementById('transfer-recipient-status');
-                const suggestionsEl = document.getElementById('transfer-recipient-suggestions');
+                const listEl = document.getElementById('transfer-recipient-list');
+                const countEl = document.getElementById('transfer-recipient-count');
+                const refreshBtn = document.getElementById('btn-refresh-recipients');
+                const clearBtn = document.getElementById('btn-clear-recipient-search');
+                const selectedCard = document.getElementById('transfer-selected-card');
+                const selectedAvatar = document.getElementById('transfer-selected-avatar');
+                const selectedName = document.getElementById('transfer-selected-name');
+                const selectedUsername = document.getElementById('transfer-selected-username');
+                const selectedRole = document.getElementById('transfer-selected-role');
+                const changeRecipientBtn = document.getElementById('btn-change-recipient');
 
                 let lookupTimer = null;
                 let lookupSeq = 0;
+                let allRecipients = [];
+                let currentFiltered = [];
 
-                const renderSuggestions = (list, queryText) => {
-                    if (!suggestionsEl || !statusEl) return;
+                const getInitials = (name) => {
+                    const clean = String(name || '?').trim();
+                    const parts = clean.split(/\s+/).filter(Boolean);
+                    if (parts.length >= 2) {
+                        return (parts[0][0] + parts[1][0]).toUpperCase();
+                    }
+                    return clean.slice(0, 2).toUpperCase() || '?';
+                };
+
+                const filterLocal = (items, queryText) => {
                     const q = String(queryText || '').trim().replace(/^@+/, '').toLowerCase();
+                    if (!q) return items;
+                    return items.filter(p => {
+                        const u = (p.username || '').toLowerCase();
+                        const d = (p.display_name || '').toLowerCase();
+                        return u.includes(q) || d.includes(q);
+                    });
+                };
 
-                    if (!isCloudConfigured) {
-                        statusEl.textContent = 'Mode lokal aktif (offline).';
-                        suggestionsEl.innerHTML = '';
+                const updateSelectedCard = (matchedUser) => {
+                    if (!selectedCard) return;
+                    if (!matchedUser) {
+                        selectedCard.style.display = 'none';
                         return;
+                    }
+                    const dname = matchedUser.display_name || matchedUser.username || '-';
+                    const uname = matchedUser.username || dname;
+                    if (selectedAvatar) selectedAvatar.textContent = getInitials(dname);
+                    if (selectedName) selectedName.textContent = dname;
+                    if (selectedUsername) selectedUsername.textContent = `@${uname}`;
+                    if (selectedRole) selectedRole.textContent = this._formatRoleLabel(matchedUser.role);
+                    selectedCard.style.display = 'flex';
+                };
+
+                const renderDirectory = (list, queryText) => {
+                    if (!listEl || !statusEl) return;
+                    const q = String(queryText || '').trim().replace(/^@+/, '').toLowerCase();
+                    currentFiltered = list;
+
+                    if (clearBtn) {
+                        clearBtn.style.display = targetInput?.value ? 'flex' : 'none';
+                    }
+                    if (countEl) {
+                        countEl.textContent = `(${list.length})`;
                     }
 
                     const exactMatch = q
@@ -1130,11 +1324,15 @@ class TransferManager {
                         )
                         : null;
 
+                    updateSelectedCard(exactMatch);
+
                     if (!q) {
                         statusEl.style.color = 'var(--text-muted)';
                         statusEl.textContent = list.length > 0
-                            ? 'Pilih pemain di bawah atau ketik username tujuan:'
-                            : 'Ketik username pemain tujuan (pastikan penerima sudah pernah login cloud).';
+                            ? 'Klik pengguna di daftar atau ketik untuk mencari:'
+                            : (isCloudConfigured
+                                ? 'Belum ada pengguna lain tersinkron di cloud.'
+                                : 'Mode lokal aktif: belum ada akun lokal lain.');
                     } else if (q === currentSender.toLowerCase() || (gameState.currentUser && q === gameState.currentUser.toLowerCase())) {
                         statusEl.style.color = '#ef4444';
                         statusEl.textContent = '⚠️ Tidak dapat mentransfer ke akun Anda sendiri.';
@@ -1144,47 +1342,150 @@ class TransferManager {
                         statusEl.textContent = `✓ Penerima terverifikasi: @${shown}`;
                     } else if (list.length > 0) {
                         statusEl.style.color = '#f59e0b';
-                        statusEl.textContent = 'Pilih salah satu hasil yang cocok atau lengkapi username:';
+                        statusEl.textContent = `Ditemukan ${list.length} pengguna yang cocok — klik salah satu untuk memilih:`;
                     } else {
                         statusEl.style.color = '#f59e0b';
-                        statusEl.textContent = '⚠️ Username belum terlihat di daftar pencarian server.';
+                        statusEl.textContent = '⚠️ Pengguna tidak ditemukan di daftar server.';
                     }
 
-                    suggestionsEl.innerHTML = list.slice(0, 5).map(p => {
+                    if (list.length === 0) {
+                        const safeQ = escapeHtml(String(queryText || '').trim());
+                        listEl.innerHTML = `
+                            <div style="text-align:center; padding:1rem 0.5rem; font-size:0.76rem; color:var(--text-muted); line-height:1.45;">
+                                ${safeQ
+                                    ? `Tidak ada pengguna dengan kata kunci "<strong>${safeQ}</strong>".`
+                                    : 'Belum ada pengguna lain yang tersedia.'}
+                            </div>
+                        `;
+                        return;
+                    }
+
+                    listEl.innerHTML = list.map(p => {
                         const uname = p.username || '';
                         const dname = p.display_name || uname;
+                        const initials = getInitials(dname);
+                        const roleLabel = this._formatRoleLabel(p.role);
+                        const isSelected = Boolean(
+                            q && (uname.toLowerCase() === q || dname.toLowerCase() === q)
+                        );
                         return `
-                            <button type="button" class="btn-pick-recipient" data-username="${escapeHtml(uname)}" style="
-                                padding:4px 10px; border-radius:999px; font-size:0.72rem; font-weight:700;
-                                background:rgba(99,102,241,0.12); border:1px solid rgba(99,102,241,0.3);
-                                color:#c7d2fe; cursor:pointer; font-family:inherit; transition:all 0.15s;
-                            ">@${escapeHtml(dname)}</button>
+                            <button type="button" class="transfer-user-row" data-username="${escapeHtml(uname)}" style="
+                                width:100%; display:flex; align-items:center; justify-content:space-between; gap:0.65rem;
+                                padding:0.55rem 0.7rem; border-radius:10px; text-align:left; cursor:pointer; font-family:inherit;
+                                background:${isSelected ? 'rgba(16,185,129,0.12)' : 'rgba(255,255,255,0.03)'};
+                                border:1px solid ${isSelected ? 'rgba(16,185,129,0.45)' : 'rgba(255,255,255,0.07)'};
+                                transition:all 0.15s;
+                            ">
+                                <div style="display:flex; align-items:center; gap:0.6rem; min-width:0; flex:1;">
+                                    <div style="width:32px; height:32px; border-radius:9px; background:${isSelected ? 'rgba(16,185,129,0.22)' : 'rgba(99,102,241,0.16)'}; border:1px solid ${isSelected ? 'rgba(16,185,129,0.4)' : 'rgba(99,102,241,0.3)'}; color:#fff; font-size:0.78rem; font-weight:800; display:flex; align-items:center; justify-content:center; flex-shrink:0;">
+                                        ${escapeHtml(initials)}
+                                    </div>
+                                    <div style="min-width:0; flex:1;">
+                                        <div style="font-size:0.83rem; font-weight:700; color:#fff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+                                            ${escapeHtml(dname)}
+                                        </div>
+                                        <div style="font-size:0.7rem; color:var(--text-muted); display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap;">
+                                            <span>@${escapeHtml(uname)}</span>
+                                            <span>•</span>
+                                            <span>${escapeHtml(roleLabel)}</span>
+                                        </div>
+                                    </div>
+                                </div>
+                                <span style="font-size:0.72rem; font-weight:800; color:${isSelected ? '#10b981' : '#818cf8'}; flex-shrink:0;">
+                                    ${isSelected ? '✓ Dipilih' : 'Pilih ›'}
+                                </span>
+                            </button>
                         `;
                     }).join('');
 
-                    suggestionsEl.querySelectorAll('.btn-pick-recipient').forEach(chip => {
-                        chip.addEventListener('click', () => {
-                            if (targetInput) {
-                                targetInput.value = chip.dataset.username || '';
-                                runRecipientLookup(targetInput.value);
-                                amountInput?.focus();
-                            }
+                    listEl.querySelectorAll('.transfer-user-row').forEach(row => {
+                        row.addEventListener('click', () => {
+                            selectRecipient(row.dataset.username || '');
                         });
                     });
                 };
 
-                const runRecipientLookup = async (queryText) => {
-                    if (!isCloudConfigured) return;
-                    const seq = ++lookupSeq;
-                    const list = await this.findRecipients(queryText);
-                    if (seq !== lookupSeq) return;
-                    renderSuggestions(list, queryText);
+                const selectRecipient = (username) => {
+                    if (!targetInput) return;
+                    targetInput.value = username;
+                    const merged = filterLocal(allRecipients, username);
+                    renderDirectory(merged, username);
+                    amountInput?.focus();
                 };
 
-                runRecipientLookup(targetInput?.value || '');
+                const runRecipientLookup = async (queryText, forceServerRefresh = false) => {
+                    const seq = ++lookupSeq;
+                    if (forceServerRefresh || allRecipients.length === 0) {
+                        const baseList = await this.findRecipients('', 100);
+                        if (seq !== lookupSeq) return;
+                        allRecipients = baseList;
+                    }
+
+                    const q = String(queryText || '').trim();
+                    if (q) {
+                        const serverMatches = await this.findRecipients(q, 100);
+                        if (seq !== lookupSeq) return;
+                        // Merge any newly found server matches into allRecipients cache
+                        const known = new Set(allRecipients.map(x => (x.username || '').toLowerCase()));
+                        for (const item of serverMatches) {
+                            const key = (item.username || '').toLowerCase();
+                            if (key && !known.has(key)) {
+                                known.add(key);
+                                allRecipients.push(item);
+                            }
+                        }
+                        renderDirectory(serverMatches, q);
+                    } else {
+                        renderDirectory(allRecipients, '');
+                    }
+                };
+
+                runRecipientLookup(targetInput?.value || '', true);
+
                 targetInput?.addEventListener('input', () => {
+                    const val = targetInput.value;
+                    // Instant local filtering from cached directory while typing
+                    renderDirectory(filterLocal(allRecipients, val), val);
                     clearTimeout(lookupTimer);
-                    lookupTimer = setTimeout(() => runRecipientLookup(targetInput.value), 250);
+                    lookupTimer = setTimeout(() => runRecipientLookup(val, false), 250);
+                });
+
+                targetInput?.addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter') {
+                        e.preventDefault();
+                        const q = targetInput.value.trim().replace(/^@+/, '').toLowerCase();
+                        const exact = currentFiltered.find(p =>
+                            (p.username || '').toLowerCase() === q ||
+                            (p.display_name || '').toLowerCase() === q
+                        );
+                        const pick = exact || currentFiltered[0];
+                        if (pick?.username) {
+                            selectRecipient(pick.username);
+                        }
+                    }
+                });
+
+                clearBtn?.addEventListener('click', () => {
+                    if (!targetInput) return;
+                    targetInput.value = '';
+                    renderDirectory(allRecipients, '');
+                    targetInput.focus();
+                });
+
+                changeRecipientBtn?.addEventListener('click', () => {
+                    if (!targetInput) return;
+                    targetInput.value = '';
+                    renderDirectory(allRecipients, '');
+                    targetInput.focus();
+                });
+
+                refreshBtn?.addEventListener('click', async () => {
+                    if (refreshBtn.disabled) return;
+                    refreshBtn.disabled = true;
+                    refreshBtn.textContent = 'Memuat...';
+                    await runRecipientLookup(targetInput?.value || '', true);
+                    refreshBtn.disabled = false;
+                    refreshBtn.textContent = '↻ Muat Ulang';
                 });
 
                 const updateSummary = () => {
